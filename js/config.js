@@ -150,7 +150,7 @@
 
     PLAYER_CHAR: {
       id: 'nagi',
-      name: '見習い職人ナギ',
+      name: 'パンダ職人ナギ',
       shortName: 'ナギ'
     },
 

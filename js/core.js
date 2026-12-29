@@ -196,6 +196,9 @@
       // Short-lived animation cues (for renderer)
       expressionTimer: 0,
       expressionState: 'normal', // 'normal' | 'attack' | 'pinch' | 'win' | 'lose'
+      attackAnimTimer: 0,
+      damageTimer: 0,
+      damageStrength: 0,
       lastEvents: []
     };
   }
@@ -258,6 +261,9 @@
       lost: board.lost,
       expressionTimer: 0,
       expressionState: 'normal',
+      attackAnimTimer: 0,
+      damageTimer: 0,
+      damageStrength: 0,
       lastEvents: [],
       isSimulation: true
     };
@@ -720,6 +726,7 @@
         board.totalAttackSent += emittedAttack;
         board.expressionState = 'attack';
         board.expressionTimer = 45;
+        board.attackAnimTimer = 34;
       }
 
       var groupId = board.nextMatchGroupId++;
@@ -818,6 +825,11 @@
     if (added > 0) {
       board.lastEvents.push({ type: 'seaweedAdded', count: added });
     }
+    if (added > 0 || actualSwell > 0) {
+      board.damageTimer = 44;
+      board.damageStrength = Math.min(3, Math.max(1, Math.ceil(attackValue / 2)));
+      board.lastEvents.push({ type: 'damage', value: attackValue, seaweed: added, swell: actualSwell });
+    }
     return { swellRows: actualSwell, seaweedAdded: added };
   }
 
@@ -830,11 +842,16 @@
     if (board.lost) return 0;
 
     // 1. Handle player/CPU inputs
+    var prevCX = board.cursorX;
+    var prevCY = board.cursorY;
     if (input.dx) {
       board.cursorX = Math.max(0, Math.min(CONFIG.COLS - 2, board.cursorX + input.dx));
     }
     if (input.dy) {
       board.cursorY = Math.max(0, Math.min(CONFIG.ROWS - 1, board.cursorY + input.dy));
+    }
+    if (board.cursorX !== prevCX || board.cursorY !== prevCY) {
+      board.lastEvents.push({ type: 'move' });
     }
     if (input.swap) {
       trySwap(board);
@@ -843,12 +860,21 @@
       tryTideFlip(board);
     }
 
-    // 2. Tide-flip timer
+    // 2. Tide-flip & animation timers
     if (board.tideWaveTimer > 0) {
       board.tideWaveTimer--;
     }
     if (board.swellShakeTimer > 0) {
       board.swellShakeTimer--;
+    }
+    if (board.attackAnimTimer > 0) {
+      board.attackAnimTimer--;
+    }
+    if (board.damageTimer > 0) {
+      board.damageTimer--;
+      if (board.damageTimer === 0) {
+        board.damageStrength = 0;
+      }
     }
     if (board.expressionTimer > 0) {
       board.expressionTimer--;

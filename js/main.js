@@ -6,6 +6,7 @@
   var Cpu = root.SHIO.Cpu;
   var Render = root.SHIO.Render;
   var Input = root.SHIO.Input;
+  var AudioMod = root.SHIO.Audio;
 
   var STEP_SEC = 1 / CONFIG.FPS;
 
@@ -17,17 +18,49 @@
     match: null,
     cpu: null,
     lastRound: 1,
+    lastCountdownSec: 0,
     matchCounter: 1,
     lastFrameMs: 0,
     accumulator: 0,
-    resultShown: false
+    resultShown: false,
+    animTimeSec: 0
   };
 
   var els = {};
   var inputCtrl = null;
+  var audio = null;
 
   function $(id) {
     return document.getElementById(id);
+  }
+
+  function unlockAudioOnce() {
+    if (audio) audio.unlock();
+  }
+
+  function updateAudioButtons() {
+    if (!audio) return;
+    var bgmOff = audio.isBgmMuted();
+    var seOff = audio.isSeMuted();
+    var isPinch = audio.isPinch();
+
+    if (els.btnBgm) {
+      els.btnBgm.textContent = bgmOff ? '✕BGM' : (isPinch ? '♪速BGM' : '♪BGM');
+      els.btnBgm.setAttribute('aria-pressed', String(!bgmOff));
+      els.btnBgm.classList.toggle('is-muted', bgmOff);
+      els.btnBgm.classList.toggle('is-pinch', !bgmOff && isPinch);
+    }
+    if (els.btnSe) {
+      els.btnSe.textContent = seOff ? '✕SE' : '♪SE';
+      els.btnSe.setAttribute('aria-pressed', String(!seOff));
+      els.btnSe.classList.toggle('is-muted', seOff);
+    }
+    if (els.btnPauseBgm) {
+      els.btnPauseBgm.textContent = bgmOff ? 'BGM: オフ' : 'BGM: オン';
+    }
+    if (els.btnPauseSe) {
+      els.btnPauseSe.textContent = seOff ? '効果音: オフ' : '効果音: オン';
+    }
   }
 
   function showScreen(name) {
@@ -36,6 +69,11 @@
     for (var i = 0; i < screens.length; i++) {
       var el = $('screen-' + screens[i]);
       if (el) el.hidden = (screens[i] !== name);
+    }
+    if (name !== 'battle' && audio) {
+      audio.setPinch(false);
+      audio.stopBgm();
+      updateAudioButtons();
     }
     if (name === 'title') {
       renderTitleShowcase();
@@ -58,7 +96,9 @@
     }
     state.paused = paused;
     els.pauseOverlay.hidden = !paused;
+    if (audio) audio.setBgmPaused(paused);
     if (inputCtrl) inputCtrl.reset();
+    updateAudioButtons();
   }
 
   function makeSeed() {
@@ -68,12 +108,14 @@
   }
 
   function startMatch(difficulty) {
+    unlockAudioOnce();
     var level = CONFIG.CPU_LEVELS[difficulty] || CONFIG.CPU_LEVELS.easy;
     state.difficulty = level.id;
     state.paused = false;
     state.resultShown = false;
     state.accumulator = 0;
     state.lastFrameMs = 0;
+    state.lastCountdownSec = 4;
 
     var seed = makeSeed();
     state.match = Core.createMatch({
@@ -91,14 +133,19 @@
     els.resultOverlay.hidden = true;
     els.roundBanner.hidden = true;
 
+    if (audio) {
+      audio.setPinch(false);
+      audio.startBgm();
+    }
     if (inputCtrl) inputCtrl.reset();
     showScreen('battle');
     updateHud();
     renderBattleFrame();
+    updateAudioButtons();
   }
 
   function renderTitleShowcase() {
-    Render.drawCharacterBust($('title-bust-nagi'), 'nagi', 'normal');
+    Render.drawCharacterBust($('title-bust-nagi'), 'nagi', 'normal', state.animTimeSec);
     for (var i = 0; i < CONFIG.GLASS_TYPES.length; i++) {
       var c = $('title-gem-' + i);
       if (c) Render.drawGlassSwatch(c, i);
@@ -106,9 +153,9 @@
   }
 
   function renderSelectPortraits() {
-    Render.drawCharacterBust($('select-bust-easy'), 'easy', 'normal');
-    Render.drawCharacterBust($('select-bust-normal'), 'normal', 'normal');
-    Render.drawCharacterBust($('select-bust-hard'), 'hard', 'normal');
+    Render.drawCharacterBust($('select-bust-easy'), 'easy', 'normal', state.animTimeSec);
+    Render.drawCharacterBust($('select-bust-normal'), 'normal', 'normal', state.animTimeSec);
+    Render.drawCharacterBust($('select-bust-hard'), 'hard', 'normal', state.animTimeSec);
   }
 
   function renderHowToSwatches() {
@@ -118,20 +165,37 @@
     }
   }
 
-  function getExpressionFor(board, isWinner, isLoser) {
-    if (isWinner) return 'win';
-    if (isLoser) return 'lose';
-    if (board.expressionTimer > 0 && board.expressionState === 'attack') return 'attack';
-    if (Core.isBoardPinch(board)) return 'pinch';
-    return 'normal';
-  }
-
   function formatWinsDots(count, target) {
     var s = '';
     for (var i = 0; i < target; i++) {
       s += (i < count) ? '●' : '○';
     }
     return s;
+  }
+
+  function processAudioForBoard(board, isPlayer) {
+    if (!audio || !board || !board.lastEvents) return;
+    var events = board.lastEvents;
+    for (var i = 0; i < events.length; i++) {
+      var ev = events[i];
+      if (ev.type === 'move' && isPlayer) {
+        audio.playMove();
+      } else if (ev.type === 'swapStart' && isPlayer) {
+        audio.playSwap();
+      } else if (ev.type === 'pop') {
+        if (isPlayer || ev.index === 0) {
+          audio.playPop(ev.chain, ev.index);
+        }
+      } else if (ev.type === 'tideFlipStart') {
+        audio.playTideFlip();
+      } else if (ev.type === 'damage') {
+        audio.playDamage();
+      } else if (ev.type === 'swell') {
+        audio.playSwell();
+      } else if (ev.type === 'offset') {
+        audio.playOffset();
+      }
+    }
   }
 
   function updateHud() {
@@ -175,7 +239,9 @@
         (sw1 > 0 ? '・うねり' + sw1 : '') + '）' + sec1 + 's ▶';
     } else {
       els.attackNotice.className = 'attack-notice is-calm';
-      els.attackNotice.textContent = '波おだやか';
+      els.attackNotice.textContent = (Core.isBoardPinch(b0) || Core.isBoardPinch(b1))
+        ? '⚠ ピンチ！テンポUP'
+        : '波おだやか';
     }
 
     var totalSec = Math.floor(b0.elapsedTicks / CONFIG.FPS);
@@ -185,6 +251,10 @@
 
     if (m.phase === 'countdown') {
       var countNum = Math.ceil(m.phaseTimer / CONFIG.FPS);
+      if (countNum !== state.lastCountdownSec && countNum > 0) {
+        state.lastCountdownSec = countNum;
+        if (audio) audio.playCountdown(false);
+      }
       els.roundBanner.hidden = false;
       els.roundBannerTitle.textContent = '第' + m.round + '本';
       els.roundBannerSub.textContent = countNum > 0 ? String(countNum) : 'はじめ！';
@@ -200,6 +270,10 @@
         els.roundBannerSub.textContent = '引き分け・やり直し';
       }
     } else {
+      if (state.lastCountdownSec > 0) {
+        state.lastCountdownSec = 0;
+        if (audio) audio.playCountdown(true);
+      }
       els.roundBanner.hidden = true;
     }
 
@@ -214,14 +288,22 @@
     var opp = CONFIG.CPU_LEVELS[state.difficulty];
     var playerWon = m.matchWinner === 0;
 
+    if (audio) {
+      audio.setPinch(false);
+      audio.stopBgm();
+      if (playerWon) audio.playWin();
+      else audio.playLose();
+      updateAudioButtons();
+    }
+
     els.resultTitle.textContent = playerWon ? '勝ち！' : '負け…';
     els.resultTitle.className = 'result-title ' + (playerWon ? 'is-win' : 'is-lose');
     els.resultScore.textContent = CONFIG.PLAYER_CHAR.shortName + ' ' + m.wins[0] + ' - ' + m.wins[1] + ' ' + opp.shortName;
     els.resultStats.textContent = '最大連鎖: ' + m.boards[0].maxChainSeen + ' ／ 砕いたストーン: ' + m.boards[0].totalCleared + '個';
 
     els.resultOverlay.hidden = false;
-    Render.drawCharacterBust(els.resultBustP1, 'nagi', playerWon ? 'win' : 'lose');
-    Render.drawCharacterBust(els.resultBustP2, state.difficulty, playerWon ? 'lose' : 'win');
+    Render.drawCharacterBust(els.resultBustP1, 'nagi', playerWon ? 'win' : 'lose', state.animTimeSec);
+    Render.drawCharacterBust(els.resultBustP2, state.difficulty, playerWon ? 'lose' : 'win', state.animTimeSec);
   }
 
   function renderBattleFrame() {
@@ -233,14 +315,13 @@
 
     Render.drawBoard(els.canvasP1, b0, { showCursor: true, compact: false });
     Render.drawBoard(els.canvasP2, b1, { showCursor: !isCompactCpu, compact: isCompactCpu });
+    Render.drawBattleStage(els.stageCanvas, m, state.difficulty, state.animTimeSec);
 
-    var p1Win = (m.phase === 'matchOver' && m.matchWinner === 0) || (m.phase === 'roundOver' && m.roundWinner === 0);
-    var p1Lose = (m.phase === 'matchOver' && m.matchWinner === 1) || (m.phase === 'roundOver' && m.roundWinner === 1);
-    var p2Win = p1Lose;
-    var p2Lose = p1Win;
-
-    Render.drawCharacterBust(els.bustP1, 'nagi', getExpressionFor(b0, p1Win, p1Lose));
-    Render.drawCharacterBust(els.bustP2, state.difficulty, getExpressionFor(b1, p2Win, p2Lose));
+    if (state.resultShown) {
+      var playerWon = m.matchWinner === 0;
+      Render.drawCharacterBust(els.resultBustP1, 'nagi', playerWon ? 'win' : 'lose', state.animTimeSec);
+      Render.drawCharacterBust(els.resultBustP2, state.difficulty, playerWon ? 'lose' : 'win', state.animTimeSec);
+    }
   }
 
   function tickLogic() {
@@ -250,6 +331,7 @@
 
     if (m.round !== state.lastRound) {
       state.lastRound = m.round;
+      state.lastCountdownSec = 4;
       state.cpu = Cpu.createCpu(state.difficulty, (m.seed ^ Math.imul(m.round, 0x45D9F3B)) >>> 0);
       if (inputCtrl) inputCtrl.reset();
     }
@@ -261,10 +343,28 @@
       in1 = Cpu.stepCpu(state.cpu, m.boards[1]);
     }
     Core.stepMatch(m, in0, in1);
+
+    // Feed tick events into renderer particles & audio SE
+    Render.ingestBoardEvents(els.canvasP1, m.boards[0]);
+    Render.ingestBoardEvents(els.canvasP2, m.boards[1]);
+    processAudioForBoard(m.boards[0], true);
+    processAudioForBoard(m.boards[1], false);
+
+    // Pinch tempo switch (1.2x when either player nears top!)
+    if (audio && m.phase === 'playing') {
+      var pinchNow = Core.isBoardPinch(m.boards[0]) || Core.isBoardPinch(m.boards[1]);
+      if (pinchNow !== audio.isPinch()) {
+        audio.setPinch(pinchNow);
+        updateAudioButtons();
+      }
+    }
+
     updateHud();
   }
 
   function loop(nowMs) {
+    state.animTimeSec = nowMs / 1000;
+
     if (state.screen === 'battle' && state.match && !state.paused) {
       if (state.lastFrameMs === 0) state.lastFrameMs = nowMs;
       var dt = (nowMs - state.lastFrameMs) / 1000;
@@ -280,11 +380,18 @@
       renderBattleFrame();
     } else {
       state.lastFrameMs = 0;
+      if (state.screen === 'title') {
+        Render.drawCharacterBust($('title-bust-nagi'), 'nagi', 'normal', state.animTimeSec);
+      } else if (state.screen === 'select') {
+        renderSelectPortraits();
+      }
     }
     root.requestAnimationFrame(loop);
   }
 
   function init() {
+    audio = AudioMod ? AudioMod.createAudioManager() : null;
+
     els.howtoModal = $('modal-howto');
     els.pauseOverlay = $('overlay-pause');
     els.resultOverlay = $('overlay-result');
@@ -294,8 +401,7 @@
 
     els.canvasP1 = $('canvas-p1');
     els.canvasP2 = $('canvas-p2');
-    els.bustP1 = $('bust-p1');
-    els.bustP2 = $('bust-p2');
+    els.stageCanvas = $('battle-stage');
 
     els.oppName = $('opp-name');
     els.oppLevelBadge = $('opp-level-badge');
@@ -312,12 +418,20 @@
     els.btnTide = $('btn-tide');
     els.btnSwap = $('btn-swap');
     els.btnRaise = $('btn-raise');
+    els.btnBgm = $('btn-bgm');
+    els.btnSe = $('btn-se');
+    els.btnPauseBgm = $('btn-pause-bgm');
+    els.btnPauseSe = $('btn-pause-se');
 
     els.resultTitle = $('result-title');
     els.resultScore = $('result-score');
     els.resultStats = $('result-stats');
     els.resultBustP1 = $('result-bust-p1');
     els.resultBustP2 = $('result-bust-p2');
+
+    // Unlock Web Audio on first user interaction (browser autoplay compliance)
+    window.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
+    window.addEventListener('keydown', unlockAudioOnce, { passive: true });
 
     inputCtrl = Input.createInputController({
       isGameplayActive: function () {
@@ -343,8 +457,26 @@
     inputCtrl.bindCanvasPointer(els.canvasP1);
     inputCtrl.bindTouchButtons(els.btnTide, els.btnSwap, els.btnRaise);
 
-    $('btn-to-select').addEventListener('click', function () { showScreen('select'); });
-    $('btn-open-howto').addEventListener('click', function () { setHowToOpen(true); });
+    function toggleBgm() {
+      unlockAudioOnce();
+      if (!audio) return;
+      audio.setBgmMuted(!audio.isBgmMuted());
+      updateAudioButtons();
+    }
+    function toggleSe() {
+      unlockAudioOnce();
+      if (!audio) return;
+      audio.setSeMuted(!audio.isSeMuted());
+      updateAudioButtons();
+    }
+
+    if (els.btnBgm) els.btnBgm.addEventListener('click', toggleBgm);
+    if (els.btnSe) els.btnSe.addEventListener('click', toggleSe);
+    if (els.btnPauseBgm) els.btnPauseBgm.addEventListener('click', toggleBgm);
+    if (els.btnPauseSe) els.btnPauseSe.addEventListener('click', toggleSe);
+
+    $('btn-to-select').addEventListener('click', function () { unlockAudioOnce(); showScreen('select'); });
+    $('btn-open-howto').addEventListener('click', function () { unlockAudioOnce(); setHowToOpen(true); });
     $('btn-close-howto').addEventListener('click', function () { setHowToOpen(false); });
     $('btn-back-title').addEventListener('click', function () { showScreen('title'); });
 
@@ -384,6 +516,7 @@
       else if (state.screen === 'title') renderTitleShowcase();
     });
 
+    updateAudioButtons();
     showScreen('title');
     root.requestAnimationFrame(loop);
   }
@@ -391,6 +524,7 @@
   root.SHIO = root.SHIO || {};
   root.SHIO.App = {
     getState: function () { return state; },
+    getAudioState: function () { return audio ? audio.getState() : null; },
     startMatch: startMatch
   };
 

@@ -9,13 +9,12 @@
   var PAL = CONFIG.PALETTE;
   var GLASS = CONFIG.GLASS_TYPES;
 
-  // Lightweight per-canvas visual FX state (shatter crystal shards + chain callouts)
   var fxMap = new WeakMap();
 
   function getFx(canvas) {
     var fx = fxMap.get(canvas);
     if (!fx) {
-      fx = { particles: [], popups: [], tickSeen: -1 };
+      fx = { particles: [], popups: [] };
       fxMap.set(canvas, fx);
     }
     return fx;
@@ -41,7 +40,6 @@
     ctx.closePath();
   }
 
-  // Build outer + inner facet polygon points for each distinct jewel-stone cut
   function getGemPolygon(typeIdx, x, y, s, inset) {
     var x0 = x + inset;
     var y0 = y + inset;
@@ -53,7 +51,6 @@
     var cy = y0 + h * 0.5;
 
     if (typeIdx === 0) {
-      // 貝: Octagonal Ruby Cut (wide corner chamfers)
       var ch = w * 0.24;
       return [
         [x0 + ch, y0], [x1 - ch, y0],
@@ -63,7 +60,6 @@
       ];
     }
     if (typeIdx === 1) {
-      // 錨: Heavy Square Sapphire Prism Cut (sharp compact corners)
       var ch1 = w * 0.1;
       return [
         [x0 + ch1, y0], [x1 - ch1, y0],
@@ -73,7 +69,6 @@
       ];
     }
     if (typeIdx === 2) {
-      // 魚: Emerald Marquise-Hex Cut (pointed left/right sides)
       return [
         [x0 + w * 0.22, y0 + h * 0.04],
         [x1 - w * 0.22, y0 + h * 0.04],
@@ -84,7 +79,6 @@
       ];
     }
     if (typeIdx === 3) {
-      // 月: Cushion Round Topaz Cut (12-gon rounded jewel)
       var pts3 = [];
       var rx = w * 0.49;
       var ry = h * 0.49;
@@ -96,7 +90,6 @@
       return pts3;
     }
     if (typeIdx === 4) {
-      // 鈴: Amethyst Bell-Shield Cut (narrow crown, wide faceted base)
       return [
         [x0 + w * 0.24, y0],
         [x1 - w * 0.24, y0],
@@ -108,7 +101,6 @@
         [x0 + w * 0.06, y0 + h * 0.34]
       ];
     }
-    // 波 (typeIdx === 5): Diamond Prism Cut (4-point chamfered star-diamond)
     return [
       [cx, y0],
       [x1 - w * 0.12, y0 + h * 0.16],
@@ -130,8 +122,6 @@
     ctx.closePath();
   }
 
-  // Draw one faceted arcade gemstone block with beveled facets, specular shine,
-  // and distinct carved emblem (unmistakable in both color and grayscale).
   function drawGlassPiece(ctx, x, y, size, typeIdx, opts) {
     opts = opts || {};
     if (opts.popped) return;
@@ -151,7 +141,6 @@
     var outer = getGemPolygon(typeIdx, x, y, size, pad);
     var inner = getGemPolygon(typeIdx, x, y, size, pad + bevel);
 
-    // Drop shadow inside recessed well socket
     ctx.fillStyle = 'rgba(4, 10, 16, 0.45)';
     ctx.save();
     ctx.translate(0, Math.max(1, size * 0.04));
@@ -159,18 +148,15 @@
     ctx.fill();
     ctx.restore();
 
-    // Base mineral fill
     tracePoly(ctx, outer);
     ctx.fillStyle = opts.seaweed ? '#2B3B38' : g.mid;
     ctx.fill();
 
-    // Draw individual beveled trapezoid facets around the stone perimeter
     var n = outer.length;
     for (var i = 0; i < n; i++) {
       var j = (i + 1) % n;
       var mx = (outer[i][0] + outer[j][0]) * 0.5 - cx;
       var my = (outer[i][1] + outer[j][1]) * 0.5 - cy;
-      // Dot with top-left light vector (-0.65, -0.76)
       var len = Math.sqrt(mx * mx + my * my) || 1;
       var lightDot = (-0.62 * mx - 0.78 * my) / len;
 
@@ -194,7 +180,6 @@
       }
       ctx.fill();
 
-      // Thin crisp facet edge highlight
       ctx.strokeStyle = opts.seaweed
         ? 'rgba(12, 22, 20, 0.45)'
         : (lightDot > 0.2 ? 'rgba(255, 255, 255, 0.35)' : 'rgba(8, 16, 26, 0.28)');
@@ -202,7 +187,6 @@
       ctx.stroke();
     }
 
-    // Center crystal crown (table) with deep-top / luminous-bottom jewel refraction
     tracePoly(ctx, inner);
     var tableGrad = ctx.createLinearGradient(cx, y + pad + bevel, cx, y + size - pad - bevel);
     if (opts.seaweed) {
@@ -218,12 +202,10 @@
     ctx.fillStyle = tableGrad;
     ctx.fill();
 
-    // Inner table crisp rim
     ctx.strokeStyle = opts.seaweed ? 'rgba(90, 193, 123, 0.35)' : 'rgba(255, 255, 255, 0.52)';
     ctx.lineWidth = Math.max(0.8, size * 0.025);
     ctx.stroke();
 
-    // Crisp outer stone bezel outline
     tracePoly(ctx, outer);
     ctx.lineWidth = Math.max(1.2, size * 0.048);
     ctx.strokeStyle = opts.flashing
@@ -231,7 +213,6 @@
       : (opts.seaweed ? '#11211B' : 'rgba(10, 18, 28, 0.85)');
     ctx.stroke();
 
-    // Top-left glossy gem specular highlight slash (arcade stone sparkle!)
     if (!opts.seaweed && size >= 16) {
       ctx.save();
       tracePoly(ctx, inner);
@@ -243,7 +224,6 @@
       ctx.restore();
     }
 
-    // Bold high-contrast carved emblem inside stone table (ensures 6-way grayscale clarity)
     var markColor = typeIdx === 5 ? '#153A4A' : 'rgba(255, 253, 245, 0.94)';
     var markShadow = typeIdx === 5 ? 'rgba(255, 255, 255, 0.65)' : 'rgba(12, 22, 34, 0.58)';
     if (opts.seaweed) {
@@ -271,7 +251,6 @@
     }
 
     if (typeIdx === 0) {
-      // 貝: 3 radiant fan ribs + curved top arc
       strokeCrest(function () {
         ctx.moveTo(cx, cy + mr * 0.72);
         ctx.lineTo(cx, cy - mr * 0.72);
@@ -281,7 +260,6 @@
         ctx.lineTo(cx + mr * 0.65, cy - mr * 0.42);
       });
     } else if (typeIdx === 1) {
-      // 錨: anchor shaft, crossbar, bottom fluke
       strokeCrest(function () {
         ctx.moveTo(cx, cy - mr * 0.66);
         ctx.lineTo(cx, cy + mr * 0.66);
@@ -291,7 +269,6 @@
         ctx.quadraticCurveTo(cx, cy + mr * 0.92, cx + mr * 0.58, cy + mr * 0.26);
       });
     } else if (typeIdx === 2) {
-      // 魚: double fish-scale arcs + eye dot
       strokeCrest(function () {
         ctx.arc(cx - mr * 0.18, cy, mr * 0.48, -0.55 * Math.PI, 0.55 * Math.PI);
         ctx.moveTo(cx + mr * 0.28, cy - mr * 0.34);
@@ -302,7 +279,6 @@
       ctx.arc(cx - mr * 0.54, cy - mr * 0.05, Math.max(1.2, size * 0.05), 0, Math.PI * 2);
       ctx.fill();
     } else if (typeIdx === 3) {
-      // 月: bold crescent moon silhouette
       ctx.fillStyle = markShadow;
       ctx.beginPath();
       ctx.arc(cx + mr * 0.08, cy + 0.8, mr * 0.72, 0.32 * Math.PI, 1.68 * Math.PI, false);
@@ -317,7 +293,6 @@
       ctx.closePath();
       ctx.fill();
     } else if (typeIdx === 4) {
-      // 鈴: bell dome arc + double horizontal stripes + clapper dot
       strokeCrest(function () {
         ctx.moveTo(cx - mr * 0.56, cy + mr * 0.08);
         ctx.lineTo(cx + mr * 0.56, cy + mr * 0.08);
@@ -331,7 +306,6 @@
       ctx.arc(cx, cy + mr * 0.74, Math.max(1.3, size * 0.055), 0, Math.PI * 2);
       ctx.fill();
     } else {
-      // 波: crisp dark-indigo double wave crest
       strokeCrest(function () {
         ctx.moveTo(cx - mr * 0.74, cy - mr * 0.14);
         ctx.bezierCurveTo(cx - mr * 0.25, cy - mr * 0.68, cx + mr * 0.22, cy + mr * 0.34, cx + mr * 0.74, cy - mr * 0.22);
@@ -340,7 +314,6 @@
       });
     }
 
-    // Bright corner twinkle glint on clean stones
     if (!opts.seaweed && size >= 24) {
       var gx = x + pad + bevel * 0.7;
       var gy = y + pad + bevel * 0.7;
@@ -359,14 +332,12 @@
       ctx.fill();
     }
 
-    // Matching/clearing brilliant pulse flash
     if (opts.flashing) {
       tracePoly(ctx, outer);
       ctx.fillStyle = 'rgba(255, 255, 245, ' + (opts.flashAlpha !== undefined ? opts.flashAlpha : 0.52) + ')';
       ctx.fill();
     }
 
-    // Seaweed-bound sealed stone straps (海藻)
     if (opts.seaweed) {
       ctx.strokeStyle = '#112E1E';
       ctx.lineWidth = Math.max(2.6, size * 0.14);
@@ -386,7 +357,6 @@
       ctx.quadraticCurveTo(cx, y + size * 0.54, x + size - pad - 1, y + size * 0.78);
       ctx.stroke();
 
-      // Diagonal lock band
       ctx.strokeStyle = '#256940';
       ctx.lineWidth = Math.max(1.8, size * 0.085);
       ctx.beginPath();
@@ -398,73 +368,86 @@
     ctx.restore();
   }
 
-  function updateFxFromBoard(fx, board, originX, originY, cellSize, risePx, reduced) {
-    if (fx.tickSeen !== board.elapsedTicks) {
-      fx.tickSeen = board.elapsedTicks;
-      var events = board.lastEvents || [];
-      for (var i = 0; i < events.length; i++) {
-        var ev = events[i];
-        if (!reduced && ev.type === 'pop') {
-          var g = GLASS[ev.typeId] || GLASS[0];
-          var px = originX + (ev.c + 0.5) * cellSize;
-          var py = originY + (ev.r + 0.5) * cellSize - risePx;
-          // Spawn 7 faceted crystal shards
-          for (var p = 0; p < 7; p++) {
-            var ang = (p / 7) * Math.PI * 2 + (ev.index * 0.6);
-            var spd = (1.4 + (p % 3) * 0.9) * (cellSize / 36);
-            fx.particles.push({
-              x: px,
-              y: py,
-              vx: Math.cos(ang) * spd,
-              vy: Math.sin(ang) * spd - 1.2,
-              size: Math.max(2.5, cellSize * (0.12 + (p % 2) * 0.05)),
-              color: p % 2 === 0 ? g.light : g.color,
-              life: 22,
-              maxLife: 22,
-              rot: ang
-            });
-          }
-        } else if (!reduced && ev.type === 'seaweedUnwrap') {
-          var sx = originX + (ev.c + 0.5) * cellSize;
-          var sy = originY + (ev.r + 0.5) * cellSize - risePx;
-          for (var k = 0; k < 5; k++) {
-            var a2 = (k / 5) * Math.PI * 2;
-            fx.particles.push({
-              x: sx,
-              y: sy,
-              vx: Math.cos(a2) * 1.6,
-              vy: Math.sin(a2) * 1.4 - 0.8,
-              size: Math.max(2.5, cellSize * 0.11),
-              color: '#58C479',
-              life: 18,
-              maxLife: 18,
-              rot: a2
-            });
-          }
-        } else if (ev.type === 'match' && (ev.chain >= 2 || ev.count >= 4)) {
-          var label = ev.chain >= 2 ? (ev.chain + '連鎖!!') : (ev.count + '個同時!');
-          fx.popups.push({
-            text: label,
-            x: originX + cellSize * COLS * 0.5,
-            y: originY + cellSize * 3.5,
-            color: ev.chain >= 2 ? '#FFE37A' : '#8CF4EC',
-            life: 44,
-            maxLife: 44
-          });
-        } else if (ev.type === 'tideFlipStart') {
-          fx.popups.push({
-            text: '↑ 潮返し!',
-            x: originX + cellSize * COLS * 0.5,
-            y: originY + cellSize * 5.2,
-            color: '#6FD3CE',
-            life: 48,
-            maxLife: 48
+  // Called from main.js on every logic tick so zero particle/popup events are skipped
+  function ingestBoardEvents(canvas, board) {
+    if (!canvas || !board) return;
+    var m = canvas._boardMetrics;
+    if (!m) return;
+    var reduced = prefersReducedMotion();
+    var fx = getFx(canvas);
+    var events = board.lastEvents || [];
+
+    for (var i = 0; i < events.length; i++) {
+      var ev = events[i];
+      if (!reduced && ev.type === 'pop') {
+        var g = GLASS[ev.typeId] || GLASS[0];
+        var px = m.originX + (ev.c + 0.5) * m.cellSize;
+        var py = m.originY + (ev.r + 0.5) * m.cellSize - (m.risePx || 0);
+        for (var p = 0; p < 7; p++) {
+          var ang = (p / 7) * Math.PI * 2 + (ev.index * 0.6);
+          var spd = (1.4 + (p % 3) * 0.9) * (m.cellSize / 36);
+          fx.particles.push({
+            x: px,
+            y: py,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd - 1.2,
+            size: Math.max(2.5, m.cellSize * (0.12 + (p % 2) * 0.05)),
+            color: p % 2 === 0 ? g.light : g.color,
+            life: 22,
+            maxLife: 22,
+            rot: ang
           });
         }
+      } else if (!reduced && ev.type === 'seaweedUnwrap') {
+        var sx = m.originX + (ev.c + 0.5) * m.cellSize;
+        var sy = m.originY + (ev.r + 0.5) * m.cellSize - (m.risePx || 0);
+        for (var k = 0; k < 5; k++) {
+          var a2 = (k / 5) * Math.PI * 2;
+          fx.particles.push({
+            x: sx,
+            y: sy,
+            vx: Math.cos(a2) * 1.6,
+            vy: Math.sin(a2) * 1.4 - 0.8,
+            size: Math.max(2.5, m.cellSize * 0.11),
+            color: '#58C479',
+            life: 18,
+            maxLife: 18,
+            rot: a2
+          });
+        }
+      } else if (ev.type === 'match' && (ev.chain >= 2 || ev.count >= 4)) {
+        var label = ev.chain >= 2 ? (ev.chain + '連鎖!!') : (ev.count + '個同時!');
+        fx.popups.push({
+          text: label,
+          x: m.originX + m.cellSize * COLS * 0.5,
+          y: m.originY + m.cellSize * 3.5,
+          color: ev.chain >= 2 ? '#FFE37A' : '#8CF4EC',
+          life: 44,
+          maxLife: 44
+        });
+      } else if (ev.type === 'tideFlipStart') {
+        fx.popups.push({
+          text: '↑ 潮返し!',
+          x: m.originX + m.cellSize * COLS * 0.5,
+          y: m.originY + m.cellSize * 5.2,
+          color: '#6FD3CE',
+          life: 48,
+          maxLife: 48
+        });
+      } else if (ev.type === 'damage') {
+        fx.popups.push({
+          text: 'DAMAGE!',
+          x: m.originX + m.cellSize * COLS * 0.5,
+          y: m.originY + m.cellSize * 2.4,
+          color: '#FF7D73',
+          life: 36,
+          maxLife: 36
+        });
       }
     }
+  }
 
-    // Step particles & popups
+  function stepFx(fx) {
     var nextP = [];
     for (var pi = 0; pi < fx.particles.length; pi++) {
       var pt = fx.particles[pi];
@@ -487,7 +470,6 @@
     fx.popups = nextPop;
   }
 
-  // Draw full arcade stone board onto a canvas element
   function drawBoard(canvas, board, options) {
     if (!canvas || !board) return;
     options = options || {};
@@ -522,13 +504,14 @@
     var originY = (cssH - (boardH + nextRowH)) * 0.5;
 
     var shakeX = 0;
-    if (!reduced && board.swellShakeTimer > 0) {
-      shakeX = Math.sin(board.swellShakeTimer * 1.5) * (isCompact ? 2 : 4.5);
+    if (!reduced && (board.swellShakeTimer > 0 || board.damageTimer > 28)) {
+      var mag = board.swellShakeTimer > 0 ? (isCompact ? 2 : 4.5) : (isCompact ? 1.5 : 3);
+      var tShake = board.swellShakeTimer > 0 ? board.swellShakeTimer : board.damageTimer;
+      shakeX = Math.sin(tShake * 1.6) * mag;
     }
 
     ctx.clearRect(0, 0, cssW, cssH);
 
-    // Chiseled stone + bronze arcade outer frame
     var frameGrad = ctx.createLinearGradient(0, originY - borderPad, 0, originY + boardH + nextRowH + borderPad);
     frameGrad.addColorStop(0, '#6B5846');
     frameGrad.addColorStop(0.5, '#3E3631');
@@ -548,7 +531,6 @@
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
-    // Recessed stone well background
     var bgGrad = ctx.createLinearGradient(0, originY, 0, originY + boardH);
     if (board.tideTimer > 0) {
       bgGrad.addColorStop(0, '#144B5C');
@@ -560,7 +542,6 @@
     ctx.fillStyle = bgGrad;
     ctx.fillRect(originX + shakeX, originY, boardW, boardH + nextRowH);
 
-    // Subtle carved stone cell sockets
     if (!isCompact) {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.024)';
       for (var sr = 0; sr < ROWS; sr++) {
@@ -577,7 +558,6 @@
       }
     }
 
-    // Subtle stone grid lines
     ctx.strokeStyle = 'rgba(233, 220, 195, 0.075)';
     ctx.lineWidth = 1;
     for (var gc = 1; gc < COLS; gc++) {
@@ -595,7 +575,6 @@
       ctx.stroke();
     }
 
-    // Danger ceiling row glow
     if (board.tideTimer === 0 && (board.dangerTimer > 0 || Core.isBoardPinch(board))) {
       var dangerRatio = board.dangerTimer > 0
         ? (0.28 + 0.36 * (board.dangerTimer / CONFIG.DANGER_GRACE_TICKS))
@@ -604,7 +583,6 @@
       ctx.fillRect(originX + shakeX, originY, boardW, cellSize);
     }
 
-    // Clip to playfield + nextRow
     ctx.save();
     ctx.beginPath();
     ctx.rect(originX + shakeX, originY, boardW, boardH + nextRowH);
@@ -614,7 +592,6 @@
       ? board.riseProgress * cellSize
       : 0;
 
-    // Draw stones on 7x12 grid
     for (var r = 0; r < ROWS; r++) {
       for (var c = 0; c < COLS; c++) {
         var cell = board.grid[r][c];
@@ -643,7 +620,6 @@
       }
     }
 
-    // Dimmed nextRow stone bed at bottom
     var dividerY = originY + boardH - risePx;
     ctx.fillStyle = 'rgba(6, 14, 20, 0.62)';
     ctx.fillRect(originX + shakeX, dividerY, boardW, nextRowH + risePx + 2);
@@ -658,7 +634,6 @@
       }
     }
 
-    // Chiseled stone threshold bar above nextRow
     ctx.strokeStyle = 'rgba(233, 220, 195, 0.48)';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -666,7 +641,13 @@
     ctx.lineTo(originX + shakeX + boardW, originY + boardH);
     ctx.stroke();
 
-    // Tide-flip water surface sweep
+    // Brief crimson hit flash tint on board when damaged
+    if (board.damageTimer > 30) {
+      var dmgAlpha = ((board.damageTimer - 30) / 14) * 0.22;
+      ctx.fillStyle = 'rgba(255, 92, 77, ' + dmgAlpha.toFixed(2) + ')';
+      ctx.fillRect(originX + shakeX, originY, boardW, boardH);
+    }
+
     if (board.tideWaveTimer > 0 && !reduced) {
       var waveProg = 1 - (board.tideWaveTimer / CONFIG.TIDE_WAVE_TICKS);
       var waveY = board.gravity === -1
@@ -680,7 +661,6 @@
       ctx.fillRect(originX + shakeX, waveY - 28, boardW, 56);
     }
 
-    // Active tide-flip timer badge
     if (board.tideTimer > 0) {
       var tideSec = (board.tideTimer / CONFIG.FPS).toFixed(1);
       ctx.fillStyle = 'rgba(10, 32, 42, 0.86)';
@@ -692,9 +672,8 @@
       ctx.fillText('↑潮返し ' + tideSec + 's', originX + shakeX + 8, originY + boardH - (isCompact ? 10 : 15));
     }
 
-    // Update & render crystal shard particles & floating callouts
     var fx = getFx(canvas);
-    updateFxFromBoard(fx, board, originX + shakeX, originY, cellSize, risePx, reduced);
+    stepFx(fx);
     for (var fi = 0; fi < fx.particles.length; fi++) {
       var pt = fx.particles[fi];
       ctx.save();
@@ -712,24 +691,20 @@
       ctx.restore();
     }
 
-    // Crisp arcade golden-white 2-cell cursor
     if (showCursor && !board.lost) {
       var curX = originX + shakeX + board.cursorX * cellSize;
       var curY = originY + board.cursorY * cellSize - risePx;
       var curW = cellSize * 2;
       var curH = cellSize;
 
-      // Dark halo for contrast on white Diamond stones
       ctx.strokeStyle = 'rgba(8, 16, 24, 0.85)';
       ctx.lineWidth = isCompact ? 3.5 : 5;
       ctx.strokeRect(curX + 1.5, curY + 1.5, curW - 3, curH - 3);
 
-      // Bright arcade gold-ivory cursor frame
       ctx.strokeStyle = '#FFF5C2';
       ctx.lineWidth = isCompact ? 2 : 3;
       ctx.strokeRect(curX + 1.5, curY + 1.5, curW - 3, curH - 3);
 
-      // Center swap indicator notch
       if (!isCompact) {
         var midX = curX + cellSize;
         ctx.fillStyle = '#FFE37A';
@@ -738,7 +713,6 @@
       }
     }
 
-    // Floating chain / combo callouts
     if (!isCompact) {
       for (var ci = 0; ci < fx.popups.length; ci++) {
         var pop = fx.popups[ci];
@@ -756,9 +730,8 @@
       }
     }
 
-    ctx.restore(); // end clip
+    ctx.restore();
 
-    // Danger grace countdown along top rim
     if (board.dangerTimer > 0 && !board.lost) {
       var remain = Math.max(0, (CONFIG.DANGER_GRACE_TICKS - board.dangerTimer) / CONFIG.FPS);
       var frac = 1 - (board.dangerTimer / CONFIG.DANGER_GRACE_TICKS);
@@ -797,13 +770,791 @@
     };
   }
 
-  // Draw character bust portrait in Canvas 2D with 5 expressions
-  function drawCharacterBust(canvas, charId, expression) {
-    if (!canvas) return;
-    expression = expression || 'normal';
+  // =========================================================================
+  // 2-Head-Tall (二頭身) Chibi Fighters & Live Battle Stage (with Damage Anim!)
+  // =========================================================================
+
+  function drawStar(ctx, x, y, r, color) {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (var i = 0; i < 8; i++) {
+      var ang = (i * Math.PI) / 4;
+      var rad = i % 2 === 0 ? r : r * 0.4;
+      var px = x + Math.cos(ang) * rad;
+      var py = y + Math.sin(ang) * rad;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawImpactBurst(ctx, x, y, u, progress) {
+    var scale = 0.7 + Math.sin(Math.min(1, progress * 2.2) * Math.PI) * 0.55;
+    var alpha = Math.max(0, 1 - progress * 1.3);
+    if (alpha <= 0) return;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+
+    // Outer coral-orange spiky comic burst
+    ctx.fillStyle = '#FF6A4D';
+    ctx.beginPath();
+    for (var i = 0; i < 16; i++) {
+      var a = (i / 16) * Math.PI * 2;
+      var rad = (i % 2 === 0 ? 18 : 9) * u;
+      if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // Inner bright yellow-white flash burst
+    ctx.fillStyle = '#FFF3A8';
+    ctx.beginPath();
+    for (var j = 0; j < 12; j++) {
+      var a2 = (j / 12) * Math.PI * 2 + 0.15;
+      var rad2 = (j % 2 === 0 ? 11 : 5) * u;
+      if (j === 0) ctx.moveTo(Math.cos(a2) * rad2, Math.sin(a2) * rad2);
+      else ctx.lineTo(Math.cos(a2) * rad2, Math.sin(a2) * rad2);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Draw one adorable 2-head-tall chibi character anchored at foot baseline (footX, footY)
+  // facing: +1 (right) or -1 (left)
+  // anim: { state: 'idle'|'attack'|'damage'|'pinch'|'win'|'lose', timeSec, attackTimer, damageTimer, reduced }
+  function drawChibiFighter(ctx, charId, footX, footY, scale, facing, anim) {
+    anim = anim || {};
+    var state = anim.state || 'idle';
+    var t = anim.timeSec || 0;
+    var reduced = Boolean(anim.reduced);
+    var u = scale;
+
+    // Compute dynamic pose transforms per state
+    var offX = 0;
+    var offY = 0;
+    var tilt = 0;
+    var sqX = 1;
+    var sqY = 1;
+    var armRaise = 0;
+    var hitFlash = false;
+    var dmgProg = 0;
+
+    if (state === 'damage') {
+      var dtRem = anim.damageTimer !== undefined ? anim.damageTimer : 24;
+      dmgProg = Math.max(0, Math.min(1, 1 - dtRem / 44));
+      if (dmgProg < 0.22) {
+        // Sharp knockback + pop into air
+        var p1 = dmgProg / 0.22;
+        offX = -facing * 13 * u * p1;
+        offY = -10 * u * Math.sin(p1 * Math.PI * 0.65);
+        tilt = -facing * 0.3 * p1;
+        sqX = 1.12;
+        sqY = 0.88;
+        hitFlash = !reduced && (Math.floor(dtRem / 2) % 2 === 0);
+      } else if (dmgProg < 0.72) {
+        // Reeling & wobbling on impact recovery
+        var p2 = (dmgProg - 0.22) / 0.5;
+        var shake = reduced ? 0 : Math.sin(dtRem * 2.2) * 3.2 * u * (1 - p2);
+        offX = -facing * 13 * u * (1 - p2 * 0.55) + shake;
+        offY = -Math.abs(Math.sin(p2 * Math.PI * 2)) * 4 * u * (1 - p2);
+        tilt = -facing * (0.28 * (1 - p2));
+        sqX = 1 + Math.sin(p2 * Math.PI * 3) * 0.08;
+        sqY = 1 - Math.sin(p2 * Math.PI * 3) * 0.08;
+        hitFlash = !reduced && dmgProg < 0.38 && (Math.floor(dtRem / 2) % 2 === 0);
+      } else {
+        // Cute hop back to stance
+        var p3 = (dmgProg - 0.72) / 0.28;
+        offX = -facing * 5.8 * u * (1 - p3);
+        offY = -Math.sin(p3 * Math.PI) * 5 * u;
+        tilt = 0;
+      }
+      armRaise = 1;
+    } else if (state === 'attack') {
+      var atRem = anim.attackTimer !== undefined ? anim.attackTimer : 18;
+      var ap = Math.max(0, Math.min(1, 1 - atRem / 34));
+      var lunge = Math.sin(ap * Math.PI);
+      offX = facing * 15 * u * lunge;
+      offY = -6 * u * lunge;
+      tilt = facing * 0.18 * lunge;
+      sqX = 1 + 0.08 * lunge;
+      sqY = 1 - 0.06 * lunge;
+      armRaise = 0.9;
+    } else if (state === 'win') {
+      var hop = reduced ? 0 : Math.abs(Math.sin(t * 7.5));
+      offY = -hop * 10 * u;
+      sqX = 1 - hop * 0.07;
+      sqY = 1 + hop * 0.09;
+      armRaise = 1;
+    } else if (state === 'lose') {
+      offY = 4 * u;
+      tilt = -facing * 0.62;
+      sqX = 1.08;
+      sqY = 0.9;
+    } else if (state === 'pinch') {
+      var sh = reduced ? 0 : Math.sin(t * 28) * 1.6 * u;
+      var bounceP = reduced ? 0 : Math.abs(Math.sin(t * 9.5));
+      offX = sh;
+      offY = -bounceP * 3.5 * u;
+      armRaise = 0.85;
+    } else {
+      // Cute bouncy 2-head-tall idle
+      var b = reduced ? 0 : Math.sin(t * 5.4);
+      offY = -Math.max(0, b) * 3.2 * u;
+      sqX = 1 - b * 0.045;
+      sqY = 1 + b * 0.045;
+    }
+
+    // Ground shadow
+    ctx.save();
+    ctx.fillStyle = 'rgba(4, 12, 18, 0.36)';
+    var shadowScale = Math.max(0.55, 1 + offY / (35 * u));
+    ctx.beginPath();
+    ctx.ellipse(footX + offX, footY + 1 * u, 16 * u * shadowScale, 4.5 * u * shadowScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(footX + offX, footY + offY);
+    ctx.rotate(tilt);
+    ctx.scale(facing * sqX, sqY);
+
+    if (charId === 'nagi') {
+      drawChibiPandaBody(ctx, u, state, armRaise, t, reduced);
+    } else if (charId === 'easy') {
+      drawChibiMoroBody(ctx, u, state, armRaise, t, reduced);
+    } else if (charId === 'normal') {
+      drawChibiHakutoBody(ctx, u, state, armRaise, t, reduced);
+    } else {
+      drawChibiGaranBody(ctx, u, state, armRaise, t, reduced);
+    }
+
+    // Brief white/red damage flash sheen over chibi sprite
+    if (hitFlash) {
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.fillStyle = 'rgba(255, 225, 210, 0.55)';
+      ctx.fillRect(-35 * u, -65 * u, 70 * u, 72 * u);
+    }
+
+    ctx.restore();
+
+    // Post-transform FX overlays (world coordinates, unflipped)
+    if (state === 'damage') {
+      // Comic impact starburst on initial hit
+      if (dmgProg < 0.45) {
+        drawImpactBurst(ctx, footX + offX + facing * 12 * u, footY + offY - 30 * u, u, dmgProg / 0.45);
+      }
+      // Orbiting dizzy stars above head
+      var starA = t * 8;
+      drawStar(ctx, footX + offX + Math.cos(starA) * 14 * u, footY + offY - 56 * u + Math.sin(starA) * 3 * u, 4.8 * u, '#FFE37A');
+      drawStar(ctx, footX + offX + Math.cos(starA + Math.PI) * 14 * u, footY + offY - 56 * u + Math.sin(starA + Math.PI) * 3 * u, 4 * u, '#FFF8D6');
+      // Sweat drop flying off
+      ctx.fillStyle = '#7CE5DF';
+      ctx.beginPath();
+      ctx.arc(footX + offX - facing * 18 * u, footY + offY - 46 * u, 2.8 * u, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (state === 'attack') {
+      // Forward punch/energy crescent aura
+      ctx.save();
+      ctx.strokeStyle = '#FFE37A';
+      ctx.lineWidth = Math.max(1.8, 2.6 * u);
+      ctx.beginPath();
+      ctx.arc(footX + offX + facing * 14 * u, footY + offY - 22 * u, 11 * u,
+        facing > 0 ? -0.4 * Math.PI : 0.6 * Math.PI,
+        facing > 0 ? 0.4 * Math.PI : 1.4 * Math.PI);
+      ctx.stroke();
+      ctx.restore();
+    } else if (state === 'pinch') {
+      // Nervous sweat droplet
+      var dropY = reduced ? 0 : (Math.sin(t * 9) * 2 * u);
+      ctx.fillStyle = '#6FD3CE';
+      ctx.beginPath();
+      ctx.moveTo(footX + offX - facing * 18 * u, footY + offY - 49 * u + dropY);
+      ctx.quadraticCurveTo(footX + offX - facing * 22 * u, footY + offY - 42 * u + dropY,
+        footX + offX - facing * 18 * u, footY + offY - 40 * u + dropY);
+      ctx.quadraticCurveTo(footX + offX - facing * 14 * u, footY + offY - 42 * u + dropY,
+        footX + offX - facing * 18 * u, footY + offY - 49 * u + dropY);
+      ctx.fill();
+    } else if (state === 'win') {
+      drawStar(ctx, footX - 18 * u, footY - 52 * u, 4.5 * u, '#FFE37A');
+      drawStar(ctx, footX + 19 * u, footY - 46 * u, 3.8 * u, '#8CF4EC');
+    } else if (state === 'lose') {
+      var dizzyA = t * 5;
+      drawStar(ctx, footX + Math.cos(dizzyA) * 12 * u, footY - 38 * u + Math.sin(dizzyA) * 3 * u, 4 * u, '#FFE37A');
+      drawStar(ctx, footX + Math.cos(dizzyA + Math.PI) * 12 * u, footY - 38 * u + Math.sin(dizzyA + Math.PI) * 3 * u, 3.5 * u, '#E9DCC3');
+    }
+  }
+
+  // ---- Protagonist: Adorable 2-Head-Tall Chibi Panda (パンダ職人ナギ) ----
+  function drawChibiPandaBody(ctx, u, state, armRaise, t, reduced) {
+    var dark = '#222730';
+    var white = '#FFFDF7';
+    var shade = '#E7E4DC';
+
+    // Stubby little panda feet
+    ctx.fillStyle = dark;
+    ctx.beginPath();
+    ctx.ellipse(-7 * u, -3.5 * u, 6.2 * u, 4.2 * u, -0.15, 0, Math.PI * 2);
+    ctx.ellipse(7 * u, -3.5 * u, 6.2 * u, 4.2 * u, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    // Tiny pink paw pads when jumping/damaged
+    if (state === 'damage' || state === 'win') {
+      ctx.fillStyle = '#F7A1AC';
+      ctx.beginPath();
+      ctx.arc(8 * u, -3 * u, 2.1 * u, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Back arm
+    ctx.save();
+    ctx.translate(-11 * u, -17 * u);
+    ctx.rotate(armRaise > 0 ? -0.9 : 0.3);
+    ctx.fillStyle = dark;
+    ctx.beginPath();
+    ctx.ellipse(0, 4 * u, 4.6 * u, 7.2 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Chubby round panda torso (compact chibi body!)
+    ctx.fillStyle = white;
+    ctx.beginPath();
+    ctx.ellipse(0, -14 * u, 13.5 * u, 11.5 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = dark;
+    ctx.lineWidth = Math.max(1.2, 1.8 * u);
+    ctx.stroke();
+
+    // Black panda shoulder harness band + coastal workshop scarf
+    ctx.fillStyle = dark;
+    ctx.beginPath();
+    ctx.ellipse(0, -21.5 * u, 12.2 * u, 4.4 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Coral-red workshop bandana around neck with fluttering tail
+    ctx.fillStyle = '#E85D4A';
+    ctx.beginPath();
+    ctx.ellipse(0, -23.5 * u, 10.5 * u, 3.2 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    var scarfFlutter = reduced ? 0 : Math.sin(t * 7) * 2.5 * u;
+    ctx.beginPath();
+    ctx.moveTo(-9 * u, -23.5 * u);
+    ctx.lineTo(-17 * u, -20 * u + scarfFlutter);
+    ctx.lineTo(-14 * u, -15.5 * u + scarfFlutter);
+    ctx.closePath();
+    ctx.fill();
+
+    // Tiny emerald sea-glass charm on belly
+    ctx.fillStyle = '#22B37D';
+    ctx.beginPath();
+    ctx.moveTo(2 * u, -21.5 * u);
+    ctx.lineTo(5 * u, -18.5 * u);
+    ctx.lineTo(2 * u, -15.5 * u);
+    ctx.lineTo(-1 * u, -18.5 * u);
+    ctx.closePath();
+    ctx.fill();
+
+    // Front arm (punches forward on attack, waves up on damage/win/pinch)
+    ctx.save();
+    ctx.translate(10.5 * u, -17 * u);
+    var frontRot = state === 'attack' ? -1.45 : (armRaise > 0 ? -2.2 : -0.35);
+    ctx.rotate(frontRot);
+    ctx.fillStyle = dark;
+    ctx.beginPath();
+    ctx.ellipse(0, 4.5 * u, 4.8 * u, 7.6 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // ---- BIG ADORABLE 2-HEAD-TALL PANDA HEAD ----
+    var headY = -38.5 * u;
+    var earBob = reduced ? 0 : Math.sin(t * 5.4) * 0.8 * u;
+
+    // Round fluffy black panda ears
+    ctx.fillStyle = dark;
+    ctx.beginPath();
+    ctx.arc(-13.5 * u, headY - 12.5 * u + earBob, 6.8 * u, 0, Math.PI * 2);
+    ctx.arc(13.5 * u, headY - 12.5 * u + earBob, 6.8 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Plump round white panda head
+    ctx.fillStyle = white;
+    ctx.beginPath();
+    ctx.ellipse(0, headY, 18.8 * u, 16.8 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Soft cheek shading
+    ctx.fillStyle = shade;
+    ctx.beginPath();
+    ctx.arc(0, headY + 2 * u, 16.5 * u, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.fill();
+    ctx.fillStyle = white;
+    ctx.beginPath();
+    ctx.ellipse(0, headY - 1 * u, 17.5 * u, 15.2 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp head outline
+    ctx.strokeStyle = dark;
+    ctx.lineWidth = Math.max(1.3, 1.9 * u);
+    ctx.beginPath();
+    ctx.ellipse(0, headY, 18.8 * u, 16.8 * u, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Cute tiny bamboo-leaf headband accent on forehead
+    ctx.fillStyle = '#22B37D';
+    ctx.beginPath();
+    ctx.ellipse(-3 * u, headY - 15.5 * u, 5 * u, 2.3 * u, -0.35, 0, Math.PI * 2);
+    ctx.ellipse(3.5 * u, headY - 15.2 * u, 4.5 * u, 2.1 * u, 0.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Iconic dark slanted panda eye-patches
+    ctx.fillStyle = dark;
+    ctx.beginPath();
+    ctx.ellipse(-6.2 * u, headY - 0.5 * u, 5.5 * u, 6.4 * u, 0.22, 0, Math.PI * 2);
+    ctx.ellipse(7.8 * u, headY - 0.5 * u, 5.5 * u, 6.4 * u, -0.22, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rosy chibi cheeks
+    ctx.fillStyle = 'rgba(255, 134, 150, 0.62)';
+    ctx.beginPath();
+    ctx.ellipse(-11.5 * u, headY + 5.5 * u, 3.6 * u, 2.2 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(12.2 * u, headY + 5.5 * u, 3.6 * u, 2.2 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Panda expressive eyes inside eye-patches
+    drawPandaEyes(ctx, -6.0 * u, 7.6 * u, headY - 0.8 * u, u, state);
+
+    // Cute tiny button nose
+    ctx.fillStyle = dark;
+    ctx.beginPath();
+    ctx.ellipse(1 * u, headY + 4.4 * u, 2.6 * u, 1.8 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cute expressive panda mouth
+    ctx.strokeStyle = dark;
+    ctx.lineWidth = Math.max(1.2, 1.6 * u);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (state === 'damage') {
+      // Wincing wavy grimace mouth!
+      ctx.moveTo(-3.5 * u, headY + 9.2 * u);
+      ctx.quadraticCurveTo(-1 * u, headY + 6.5 * u, 1 * u, headY + 9.2 * u);
+      ctx.quadraticCurveTo(3.2 * u, headY + 11.4 * u, 5.5 * u, headY + 8.5 * u);
+      ctx.stroke();
+    } else if (state === 'attack') {
+      // Fierce cute shout mouth
+      ctx.fillStyle = '#D94B4B';
+      ctx.arc(1 * u, headY + 9.2 * u, 3.4 * u, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (state === 'win') {
+      // Big happy open smile
+      ctx.fillStyle = '#F26B7A';
+      ctx.arc(1 * u, headY + 7.5 * u, 4.2 * u, 0.05 * Math.PI, 0.95 * Math.PI);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (state === 'pinch') {
+      // Worried tiny 'o' mouth
+      ctx.arc(1 * u, headY + 9 * u, 2.4 * u, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (state === 'lose') {
+      ctx.arc(1 * u, headY + 10.5 * u, 3.2 * u, 1.15 * Math.PI, 1.85 * Math.PI);
+      ctx.stroke();
+    } else {
+      // Adorable ':3' cat/panda smile
+      ctx.arc(-1.4 * u, headY + 7.6 * u, 2.4 * u, 0.1 * Math.PI, 0.9 * Math.PI);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(3.4 * u, headY + 7.6 * u, 2.4 * u, 0.1 * Math.PI, 0.9 * Math.PI);
+      ctx.stroke();
+    }
+  }
+
+  function drawPandaEyes(ctx, lx, rx, ey, u, state) {
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.lineWidth = Math.max(1.3, 1.9 * u);
+    ctx.lineCap = 'round';
+
+    if (state === 'damage') {
+      // Super clear wincing '> <' hurt eyes!
+      ctx.beginPath();
+      ctx.moveTo(lx - 2.6 * u, ey - 2.2 * u);
+      ctx.lineTo(lx + 2.2 * u, ey);
+      ctx.lineTo(lx - 2.6 * u, ey + 2.2 * u);
+      ctx.moveTo(rx + 2.6 * u, ey - 2.2 * u);
+      ctx.lineTo(rx - 2.2 * u, ey);
+      ctx.lineTo(rx + 2.6 * u, ey + 2.2 * u);
+      ctx.stroke();
+    } else if (state === 'win') {
+      // Joyful '^ ^' happy curved eyes
+      ctx.beginPath();
+      ctx.arc(lx, ey + 1 * u, 2.8 * u, Math.PI, 2 * Math.PI);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(rx, ey + 1 * u, 2.8 * u, Math.PI, 2 * Math.PI);
+      ctx.stroke();
+    } else if (state === 'lose') {
+      // Dizzy 'X X' eyes
+      ctx.beginPath();
+      ctx.moveTo(lx - 2.2 * u, ey - 2.2 * u);
+      ctx.lineTo(lx + 2.2 * u, ey + 2.2 * u);
+      ctx.moveTo(lx + 2.2 * u, ey - 2.2 * u);
+      ctx.lineTo(lx - 2.2 * u, ey + 2.2 * u);
+      ctx.moveTo(rx - 2.2 * u, ey - 2.2 * u);
+      ctx.lineTo(rx + 2.2 * u, ey + 2.2 * u);
+      ctx.moveTo(rx + 2.2 * u, ey - 2.2 * u);
+      ctx.lineTo(rx - 2.2 * u, ey + 2.2 * u);
+      ctx.stroke();
+    } else if (state === 'pinch') {
+      // Wide startled white ring eyes
+      ctx.beginPath();
+      ctx.arc(lx, ey, 3.2 * u, 0, Math.PI * 2);
+      ctx.arc(rx, ey, 3.2 * u, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#182028';
+      ctx.beginPath();
+      ctx.arc(lx + 0.4 * u, ey, 1.3 * u, 0, Math.PI * 2);
+      ctx.arc(rx + 0.4 * u, ey, 1.3 * u, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Big sparkly glossy anime/chibi eyes!
+      ctx.beginPath();
+      ctx.arc(lx + 0.4 * u, ey - 0.5 * u, 2.5 * u, 0, Math.PI * 2);
+      ctx.arc(rx + 0.4 * u, ey - 0.5 * u, 2.5 * u, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#182028';
+      ctx.beginPath();
+      ctx.arc(lx + 0.9 * u, ey - 0.2 * u, 1.2 * u, 0, Math.PI * 2);
+      ctx.arc(rx + 0.9 * u, ey - 0.2 * u, 1.2 * u, 0, Math.PI * 2);
+      ctx.fill();
+      // Tiny eye highlight sparkle
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(lx - 0.5 * u, ey - 1.5 * u, 1.0 * u, 0, Math.PI * 2);
+      ctx.arc(rx - 0.5 * u, ey - 1.5 * u, 1.0 * u, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (state === 'attack') {
+        // Determined eyebrows above eye patches
+        ctx.strokeStyle = '#222730';
+        ctx.lineWidth = Math.max(1.5, 2.1 * u);
+        ctx.beginPath();
+        ctx.moveTo(lx - 4.5 * u, ey - 8 * u);
+        ctx.lineTo(lx + 3.5 * u, ey - 5.5 * u);
+        ctx.moveTo(rx + 4.5 * u, ey - 8 * u);
+        ctx.lineTo(rx - 3.5 * u, ey - 5.5 * u);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // ---- Opponent 1 (Easy): Chibi Sea-Slug Moro (ウミウシのモロ) ----
+  function drawChibiMoroBody(ctx, u, state, armRaise, t, reduced) {
+    var outline = '#183C42';
+    var bob = reduced ? 0 : Math.sin(t * 6) * 1.5 * u;
+
+    // Squishy rounded chibi body
+    ctx.fillStyle = '#6AC8B9';
+    ctx.beginPath();
+    ctx.ellipse(0, -13 * u, 15 * u, 12.5 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.8 * u);
+    ctx.stroke();
+
+    // Cream belly
+    ctx.fillStyle = '#EFE3CA';
+    ctx.beginPath();
+    ctx.ellipse(2 * u, -11 * u, 9.5 * u, 8.2 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Little coral fins
+    ctx.fillStyle = '#E86E58';
+    ctx.beginPath();
+    ctx.ellipse(11 * u, -15 * u - armRaise * 5 * u, 5 * u, 3.2 * u, -0.4, 0, Math.PI * 2);
+    ctx.ellipse(-11 * u, -14 * u - armRaise * 4 * u, 4.5 * u, 3 * u, 0.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Big cute head
+    var headY = -36 * u;
+    // Coral antennae
+    ctx.strokeStyle = '#E85D4A';
+    ctx.lineWidth = Math.max(2.2, 3.8 * u);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-6 * u, headY - 12 * u);
+    ctx.quadraticCurveTo(-11 * u, headY - 22 * u + bob, -7 * u, headY - 25 * u + bob);
+    ctx.moveTo(6 * u, headY - 12 * u);
+    ctx.quadraticCurveTo(11 * u, headY - 22 * u - bob, 7 * u, headY - 25 * u - bob);
+    ctx.stroke();
+
+    ctx.fillStyle = '#78D4C5';
+    ctx.beginPath();
+    ctx.ellipse(0, headY, 17.5 * u, 15.5 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.8 * u);
+    ctx.stroke();
+
+    // Cream face spot
+    ctx.fillStyle = '#F6ECDA';
+    ctx.beginPath();
+    ctx.ellipse(1.5 * u, headY + 2 * u, 13.5 * u, 11.2 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    drawGenericChibiFace(ctx, 1.5 * u, headY + 1 * u, u, state, outline);
+  }
+
+  // ---- Opponent 2 (Normal): Chibi Lighthouse Keeper Hakuto (灯台守のハクト) ----
+  function drawChibiHakutoBody(ctx, u, state, armRaise) {
+    var outline = '#182833';
+
+    // Boots
+    ctx.fillStyle = '#222A32';
+    ctx.beginPath();
+    ctx.ellipse(-6 * u, -3 * u, 5.5 * u, 3.6 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(6 * u, -3 * u, 5.5 * u, 3.6 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Chibi coat body
+    ctx.fillStyle = '#2A4E66';
+    ctx.beginPath();
+    ctx.ellipse(0, -14 * u, 13.5 * u, 11.5 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.8 * u);
+    ctx.stroke();
+    ctx.fillStyle = '#E9DCC3';
+    ctx.fillRect(-10 * u, -15 * u, 20 * u, 3.2 * u);
+
+    // Mini glowing lantern in front hand
+    ctx.fillStyle = '#F0B829';
+    ctx.beginPath();
+    ctx.arc(14 * u, -15 * u - armRaise * 6 * u, 4.2 * u, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1, 1.4 * u);
+    ctx.stroke();
+
+    // Big chibi head
+    var headY = -37 * u;
+    ctx.fillStyle = '#EFCAA9';
+    ctx.beginPath();
+    ctx.arc(0, headY, 16.8 * u, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.8 * u);
+    ctx.stroke();
+
+    // Fluffy silver beard
+    ctx.fillStyle = '#E2E0D8';
+    ctx.beginPath();
+    ctx.arc(1 * u, headY + 6 * u, 14.2 * u, 0.08 * Math.PI, 0.92 * Math.PI);
+    ctx.fill();
+
+    // Sailor cap + golden emblem
+    ctx.fillStyle = '#1D3C4E';
+    ctx.beginPath();
+    ctx.arc(0, headY - 7 * u, 17.2 * u, Math.PI, 2 * Math.PI);
+    ctx.fill();
+    ctx.fillStyle = '#122633';
+    ctx.fillRect(-18 * u, headY - 9.5 * u, 37 * u, 4.2 * u);
+    ctx.fillStyle = '#F0B829';
+    ctx.beginPath();
+    ctx.arc(2 * u, headY - 15 * u, 3.4 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    drawGenericChibiFace(ctx, 1.5 * u, headY + 1 * u, u, state, outline);
+  }
+
+  // ---- Opponent 3 (Hard): Chibi Storm Bird Garan (嵐鳥のガラン) ----
+  function drawChibiGaranBody(ctx, u, state, armRaise, t, reduced) {
+    var outline = '#162834';
+    var flap = reduced ? 0 : Math.sin(t * 9) * 0.25;
+
+    // Bird feet
+    ctx.fillStyle = '#F0B829';
+    ctx.beginPath();
+    ctx.ellipse(-6 * u, -2.8 * u, 5.2 * u, 3 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(6 * u, -2.8 * u, 5.2 * u, 3 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Chibi feathered body
+    ctx.fillStyle = '#2B495B';
+    ctx.beginPath();
+    ctx.ellipse(0, -14 * u, 13 * u, 11 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.8 * u);
+    ctx.stroke();
+
+    // Flapping wing
+    ctx.save();
+    ctx.translate(10 * u, -17 * u);
+    ctx.rotate(-0.4 - armRaise * 1.1 + flap);
+    ctx.fillStyle = '#3B647A';
+    ctx.beginPath();
+    ctx.ellipse(4 * u, 2 * u, 7.5 * u, 4.2 * u, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Fluttering purple scarf
+    ctx.fillStyle = '#9352CA';
+    ctx.beginPath();
+    ctx.ellipse(0, -23 * u, 11.5 * u, 3.6 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Big chibi bird head
+    var headY = -37.5 * u;
+    // Spiky crest feathers
+    ctx.fillStyle = '#3B647A';
+    ctx.beginPath();
+    ctx.moveTo(-12 * u, headY - 8 * u);
+    ctx.lineTo(-20 * u, headY - 25 * u);
+    ctx.lineTo(-3 * u, headY - 15 * u);
+    ctx.lineTo(3 * u, headY - 27 * u);
+    ctx.lineTo(11 * u, headY - 14 * u);
+    ctx.lineTo(19 * u, headY - 21 * u);
+    ctx.lineTo(14 * u, headY - 5 * u);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#E4EFF2';
+    ctx.beginPath();
+    ctx.arc(0, headY, 16.5 * u, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.8 * u);
+    ctx.stroke();
+
+    // Dark storm eye mask
+    ctx.fillStyle = '#1E3949';
+    ctx.fillRect(-15.5 * u, headY - 6.5 * u, 31 * u, 7.8 * u);
+
+    // Expressive eyes on dark mask
+    drawPandaEyes(ctx, -4.5 * u, 7.5 * u, headY - 2.6 * u, u * 0.92, state);
+
+    // Sharp amber beak
+    ctx.fillStyle = '#F0B829';
+    ctx.beginPath();
+    ctx.moveTo(-3 * u, headY + 2 * u);
+    ctx.lineTo(10.5 * u, headY + 4 * u);
+    ctx.lineTo(1 * u, headY + 10.5 * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1, 1.4 * u);
+    ctx.stroke();
+  }
+
+  function drawGenericChibiFace(ctx, cx, cy, u, state, color) {
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = Math.max(1.3, 2 * u);
+    ctx.lineCap = 'round';
+
+    var lx = cx - 5.5 * u;
+    var rx = cx + 5.5 * u;
+    var ey = cy - 1 * u;
+
+    // Rosy cheeks
+    ctx.save();
+    ctx.fillStyle = 'rgba(248, 126, 136, 0.45)';
+    ctx.beginPath();
+    ctx.ellipse(lx - 4 * u, ey + 4.5 * u, 3 * u, 1.8 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(rx + 4 * u, ey + 4.5 * u, 3 * u, 1.8 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (state === 'damage') {
+      ctx.beginPath();
+      ctx.moveTo(lx - 2.6 * u, ey - 2 * u);
+      ctx.lineTo(lx + 2.2 * u, ey);
+      ctx.lineTo(lx - 2.6 * u, ey + 2 * u);
+      ctx.moveTo(rx + 2.6 * u, ey - 2 * u);
+      ctx.lineTo(rx - 2.2 * u, ey);
+      ctx.lineTo(rx + 2.6 * u, ey + 2 * u);
+      ctx.stroke();
+    } else if (state === 'win') {
+      ctx.beginPath();
+      ctx.arc(lx, ey + 1 * u, 2.8 * u, Math.PI, 2 * Math.PI);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(rx, ey + 1 * u, 2.8 * u, Math.PI, 2 * Math.PI);
+      ctx.stroke();
+    } else if (state === 'lose') {
+      ctx.beginPath();
+      ctx.moveTo(lx - 2.2 * u, ey - 2 * u);
+      ctx.lineTo(lx + 2.2 * u, ey + 2 * u);
+      ctx.moveTo(lx + 2.2 * u, ey - 2 * u);
+      ctx.lineTo(lx - 2.2 * u, ey + 2 * u);
+      ctx.moveTo(rx - 2.2 * u, ey - 2 * u);
+      ctx.lineTo(rx + 2.2 * u, ey + 2 * u);
+      ctx.moveTo(rx + 2.2 * u, ey - 2 * u);
+      ctx.lineTo(rx - 2.2 * u, ey + 2 * u);
+      ctx.stroke();
+    } else if (state === 'pinch') {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(lx, ey, 3.2 * u, 0, Math.PI * 2);
+      ctx.arc(rx, ey, 3.2 * u, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(lx, ey, 1.3 * u, 0, Math.PI * 2);
+      ctx.arc(rx, ey, 1.3 * u, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.arc(lx, ey, 2.4 * u, 0, Math.PI * 2);
+      ctx.arc(rx, ey, 2.4 * u, 0, Math.PI * 2);
+      ctx.fill();
+      if (state === 'attack') {
+        ctx.beginPath();
+        ctx.moveTo(lx - 3.5 * u, ey - 5.5 * u);
+        ctx.lineTo(lx + 3 * u, ey - 3.5 * u);
+        ctx.moveTo(rx + 3.5 * u, ey - 5.5 * u);
+        ctx.lineTo(rx - 3 * u, ey - 3.5 * u);
+        ctx.stroke();
+      }
+    }
+
+    // Mouth
+    var my = cy + 6.5 * u;
+    ctx.beginPath();
+    if (state === 'damage') {
+      ctx.moveTo(cx - 3.5 * u, my + 1 * u);
+      ctx.quadraticCurveTo(cx, my - 2.2 * u, cx + 3.5 * u, my + 1 * u);
+    } else if (state === 'win') {
+      ctx.arc(cx, my - 1 * u, 3.8 * u, 0.1 * Math.PI, 0.9 * Math.PI);
+    } else if (state === 'pinch') {
+      ctx.arc(cx, my + 0.5 * u, 2.3 * u, 0, Math.PI * 2);
+    } else if (state === 'lose') {
+      ctx.arc(cx, my + 3 * u, 3.2 * u, 1.15 * Math.PI, 1.85 * Math.PI);
+    } else {
+      ctx.arc(cx, my - 1 * u, 3 * u, 0.15 * Math.PI, 0.85 * Math.PI);
+    }
+    ctx.stroke();
+  }
+
+  // Draw the live center Puzzle-Fighter-style chibi arena (Panda vs Opponent + flying attack orbs!)
+  function drawBattleStage(canvas, match, difficulty, timeSec) {
+    if (!canvas || !match) return;
+    var reduced = prefersReducedMotion();
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
-    var cssW = canvas.clientWidth || canvas.width || 80;
-    var cssH = canvas.clientHeight || canvas.height || 80;
+    var cssW = canvas.clientWidth || canvas.width || 210;
+    var cssH = canvas.clientHeight || canvas.height || 112;
+    if (cssW <= 0 || cssH <= 0) return;
+
     var targetW = Math.round(cssW * dpr);
     var targetH = Math.round(cssH * dpr);
     if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -815,230 +1566,182 @@
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    var w = cssW;
-    var h = cssH;
-    var cx = w * 0.5;
-    var cy = h * 0.54;
-    var u = Math.min(w, h) * 0.01;
+    var b0 = match.boards[0];
+    var b1 = match.boards[1];
+    var anyPinch = Core.isBoardPinch(b0) || Core.isBoardPinch(b1);
 
-    ctx.clearRect(0, 0, w, h);
-    var bgColor = '#183C47';
-    if (expression === 'attack') bgColor = '#464126';
-    if (expression === 'pinch') bgColor = '#542428';
-    if (expression === 'win') bgColor = '#1F5447';
-    if (expression === 'lose') bgColor = '#1C262E';
+    // Stage sky backdrop (shifts warmer/urgent during pinch!)
+    var skyGrad = ctx.createLinearGradient(0, 0, 0, cssH);
+    if (anyPinch) {
+      skyGrad.addColorStop(0, '#441C28');
+      skyGrad.addColorStop(0.68, '#23283B');
+      skyGrad.addColorStop(1, '#3B2C22');
+    } else {
+      skyGrad.addColorStop(0, '#133C4D');
+      skyGrad.addColorStop(0.68, '#1E5462');
+      skyGrad.addColorStop(1, '#4C3D2E');
+    }
+    ctx.fillStyle = skyGrad;
+    ctx.beginPath();
+    roundedRectPath(ctx, 0, 0, cssW, cssH, 12);
+    ctx.fill();
+
+    // Subtle sea horizon shimmer & sandy beach deck floor
+    var floorY = cssH * 0.78;
+    ctx.fillStyle = anyPinch ? 'rgba(232, 90, 79, 0.16)' : 'rgba(111, 211, 206, 0.14)';
+    ctx.fillRect(0, floorY - 10, cssW, 10);
+
+    var floorGrad = ctx.createLinearGradient(0, floorY, 0, cssH);
+    floorGrad.addColorStop(0, '#CBB794');
+    floorGrad.addColorStop(1, '#8C7454');
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, floorY, cssW, cssH - floorY);
+
+    ctx.strokeStyle = 'rgba(255, 244, 216, 0.4)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, floorY);
+    ctx.lineTo(cssW, floorY);
+    ctx.stroke();
+
+    // Determine live animation state for P1 (Panda) and P2 (Opponent)
+    function resolveAnimState(board, isWin, isLose) {
+      if (isWin) return 'win';
+      if (isLose) return 'lose';
+      if (board.damageTimer > 0) return 'damage';
+      if (board.attackAnimTimer > 0) return 'attack';
+      if (Core.isBoardPinch(board)) return 'pinch';
+      return 'idle';
+    }
+
+    var p1Win = (match.phase === 'matchOver' && match.matchWinner === 0) ||
+                (match.phase === 'roundOver' && match.roundWinner === 0);
+    var p1Lose = (match.phase === 'matchOver' && match.matchWinner === 1) ||
+                 (match.phase === 'roundOver' && match.roundWinner === 1);
+
+    var s0 = resolveAnimState(b0, p1Win, p1Lose);
+    var s1 = resolveAnimState(b1, p1Lose, p1Win);
+
+    var unit = Math.min(cssW / 185, cssH / 84);
+    var footY = floorY + 7 * unit;
+    var p1X = cssW * 0.25;
+    var p2X = cssW * 0.75;
+
+    // Draw flying attack energy orb arcing across the center stage during the 2s warning!
+    if (b1.incomingAttack > 0) {
+      // P1 attacking P2 (left -> right)
+      var p12 = 1 - (b1.incomingTimer / CONFIG.ATTACK_WARNING_TICKS);
+      drawAttackOrb(ctx, p1X, p2X, footY - 28 * unit, p12, '#6FD3CE', '#FFF5B8', unit);
+    }
+    if (b0.incomingAttack > 0) {
+      // P2 attacking P1 (right -> left)
+      var p21 = 1 - (b0.incomingTimer / CONFIG.ATTACK_WARNING_TICKS);
+      drawAttackOrb(ctx, p2X, p1X, footY - 28 * unit, p21, '#FF6B5A', '#FFE37A', unit);
+    }
+
+    // Draw P1 (2-head-tall Panda!) and P2 (Chibi Opponent)
+    drawChibiFighter(ctx, 'nagi', p1X, footY, unit, 1, {
+      state: s0,
+      timeSec: timeSec,
+      attackTimer: b0.attackAnimTimer,
+      damageTimer: b0.damageTimer,
+      reduced: reduced
+    });
+
+    drawChibiFighter(ctx, difficulty, p2X, footY, unit, -1, {
+      state: s1,
+      timeSec: timeSec + 0.4,
+      attackTimer: b1.attackAnimTimer,
+      damageTimer: b1.damageTimer,
+      reduced: reduced
+    });
+
+    // Subtle crisp frame outline
+    ctx.strokeStyle = anyPinch ? 'rgba(232, 90, 79, 0.75)' : 'rgba(233, 220, 195, 0.32)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    roundedRectPath(ctx, 0.75, 0.75, cssW - 1.5, cssH - 1.5, 11);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawAttackOrb(ctx, fromX, toX, baseY, progress, color, coreColor, u) {
+    var clamped = Math.max(0.05, Math.min(0.95, progress));
+    var x = fromX + (toX - fromX) * clamped;
+    var arcY = baseY - Math.sin(clamped * Math.PI) * 18 * u;
+
+    ctx.save();
+    var grad = ctx.createRadialGradient(x, arcY, 1 * u, x, arcY, 11 * u);
+    grad.addColorStop(0, coreColor);
+    grad.addColorStop(0.45, color);
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, arcY, 11 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp diamond core
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.moveTo(x, arcY - 4.5 * u);
+    ctx.lineTo(x + 4.5 * u, arcY);
+    ctx.lineTo(x, arcY + 4.5 * u);
+    ctx.lineTo(x - 4.5 * u, arcY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Draw standalone chibi character showcase portrait (Title, Select, Result screens)
+  function drawCharacterBust(canvas, charId, expression, timeSec) {
+    if (!canvas) return;
+    expression = expression || 'normal';
+    var state = expression === 'normal' ? 'idle' : expression;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var cssW = canvas.clientWidth || canvas.width || 84;
+    var cssH = canvas.clientHeight || canvas.height || 84;
+    var targetW = Math.round(cssW * dpr);
+    var targetH = Math.round(cssH * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    var ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    // Circular medallion background
+    var bgColor = '#163B48';
+    if (state === 'win') bgColor = '#1D5246';
+    if (state === 'lose') bgColor = '#1B252E';
+    if (state === 'damage') bgColor = '#4B2228';
 
     ctx.fillStyle = bgColor;
     ctx.beginPath();
-    ctx.arc(cx, h * 0.5, Math.min(w, h) * 0.47, 0, Math.PI * 2);
+    ctx.arc(cssW * 0.5, cssH * 0.5, Math.min(cssW, cssH) * 0.47, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = expression === 'pinch' ? PAL.danger
-      : (expression === 'attack' ? '#F0B829' : PAL.sand);
-    ctx.lineWidth = Math.max(1.8, 2.6 * u);
+    ctx.strokeStyle = state === 'win' ? '#F0B829' : PAL.sand;
+    ctx.lineWidth = 2;
     ctx.stroke();
 
     ctx.save();
     ctx.beginPath();
-    ctx.arc(cx, h * 0.5, Math.min(w, h) * 0.45, 0, Math.PI * 2);
+    ctx.arc(cssW * 0.5, cssH * 0.5, Math.min(cssW, cssH) * 0.45, 0, Math.PI * 2);
     ctx.clip();
 
-    if (charId === 'nagi') {
-      ctx.fillStyle = '#294E61';
-      ctx.beginPath();
-      ctx.ellipse(cx, cy + 34 * u, 28 * u, 22 * u, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#22B37D';
-      ctx.beginPath();
-      ctx.arc(cx, cy + 24 * u, 4.8 * u, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#26323B';
-      ctx.beginPath();
-      ctx.arc(cx, cy - 5 * u, 22 * u, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#F2D6BE';
-      ctx.beginPath();
-      ctx.arc(cx, cy - 2 * u, 18 * u, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = PAL.sand;
-      ctx.beginPath();
-      ctx.arc(cx, cy - 9 * u, 19 * u, Math.PI, 2 * Math.PI);
-      ctx.fill();
-      ctx.fillStyle = '#E85D4A';
-      ctx.fillRect(cx - 19 * u, cy - 11 * u, 38 * u, 3.5 * u);
-      drawFaceFeatures(ctx, cx, cy - 1 * u, u, expression, '#1E2C33');
-    } else if (charId === 'easy') {
-      ctx.strokeStyle = '#E85D4A';
-      ctx.lineWidth = 4.5 * u;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(cx - 10 * u, cy - 14 * u);
-      ctx.quadraticCurveTo(cx - 16 * u, cy - 28 * u, cx - 12 * u, cy - 32 * u);
-      ctx.moveTo(cx + 10 * u, cy - 14 * u);
-      ctx.quadraticCurveTo(cx + 16 * u, cy - 28 * u, cx + 12 * u, cy - 32 * u);
-      ctx.stroke();
-      ctx.fillStyle = '#6BC4B5';
-      ctx.beginPath();
-      ctx.ellipse(cx, cy + 12 * u, 28 * u, 28 * u, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#E9DCC3';
-      ctx.beginPath();
-      ctx.ellipse(cx, cy + 6 * u, 20 * u, 17 * u, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#E85D4A';
-      ctx.beginPath();
-      ctx.arc(cx - 18 * u, cy + 18 * u, 3.5 * u, 0, Math.PI * 2);
-      ctx.arc(cx + 18 * u, cy + 18 * u, 3.5 * u, 0, Math.PI * 2);
-      ctx.fill();
-      drawFaceFeatures(ctx, cx, cy + 3 * u, u, expression, '#1A3B40');
-    } else if (charId === 'normal') {
-      ctx.fillStyle = '#2B4A5E';
-      ctx.beginPath();
-      ctx.ellipse(cx, cy + 34 * u, 30 * u, 22 * u, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#E9DCC3';
-      ctx.fillRect(cx - 14 * u, cy + 22 * u, 28 * u, 4 * u);
-      ctx.fillStyle = '#EAC7A9';
-      ctx.beginPath();
-      ctx.arc(cx, cy - 1 * u, 18 * u, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#D7D5CE';
-      ctx.beginPath();
-      ctx.arc(cx, cy + 6 * u, 17 * u, 0.1 * Math.PI, 0.9 * Math.PI);
-      ctx.fill();
-      ctx.fillStyle = '#1E3C4C';
-      ctx.beginPath();
-      ctx.arc(cx, cy - 10 * u, 19 * u, Math.PI, 2 * Math.PI);
-      ctx.fill();
-      ctx.fillStyle = '#132833';
-      ctx.fillRect(cx - 22 * u, cy - 12 * u, 44 * u, 4.5 * u);
-      ctx.fillStyle = '#F0B829';
-      ctx.beginPath();
-      ctx.arc(cx, cy - 19 * u, 3.5 * u, 0, Math.PI * 2);
-      ctx.fill();
-      drawFaceFeatures(ctx, cx, cy - 2 * u, u, expression, '#1A2730');
-    } else {
-      ctx.fillStyle = '#2D4858';
-      ctx.beginPath();
-      ctx.ellipse(cx, cy + 34 * u, 30 * u, 23 * u, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#9352CA';
-      ctx.beginPath();
-      ctx.ellipse(cx, cy + 20 * u, 22 * u, 7 * u, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#385C70';
-      ctx.beginPath();
-      ctx.moveTo(cx - 14 * u, cy - 12 * u);
-      ctx.lineTo(cx - 24 * u, cy - 32 * u);
-      ctx.lineTo(cx - 4 * u, cy - 19 * u);
-      ctx.lineTo(cx + 2 * u, cy - 34 * u);
-      ctx.lineTo(cx + 12 * u, cy - 17 * u);
-      ctx.lineTo(cx + 24 * u, cy - 26 * u);
-      ctx.lineTo(cx + 16 * u, cy - 8 * u);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#DCE9EE';
-      ctx.beginPath();
-      ctx.arc(cx, cy - 1 * u, 18 * u, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#233F4F';
-      ctx.fillRect(cx - 18 * u, cy - 9 * u, 36 * u, 9 * u);
-      drawFaceFeatures(ctx, cx, cy - 4 * u, u, expression, '#F6F0E2', true);
-      ctx.fillStyle = '#F0B829';
-      ctx.beginPath();
-      ctx.moveTo(cx - 7 * u, cy + 3 * u);
-      ctx.lineTo(cx + 7 * u, cy + 3 * u);
-      ctx.lineTo(cx, cy + 14 * u);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    if (expression === 'pinch') {
-      ctx.fillStyle = '#6FD3CE';
-      ctx.beginPath();
-      ctx.moveTo(cx + 22 * u, cy - 16 * u);
-      ctx.quadraticCurveTo(cx + 26 * u, cy - 8 * u, cx + 22 * u, cy - 6 * u);
-      ctx.quadraticCurveTo(cx + 18 * u, cy - 8 * u, cx + 22 * u, cy - 16 * u);
-      ctx.fill();
-    } else if (expression === 'win') {
-      ctx.strokeStyle = '#F0B829';
-      ctx.lineWidth = 2 * u;
-      ctx.beginPath();
-      ctx.moveTo(cx - 24 * u, cy - 22 * u);
-      ctx.lineTo(cx - 18 * u, cy - 22 * u);
-      ctx.moveTo(cx - 21 * u, cy - 25 * u);
-      ctx.lineTo(cx - 21 * u, cy - 19 * u);
-      ctx.stroke();
-    }
+    var unit = Math.min(cssW, cssH) / 76;
+    drawChibiFighter(ctx, charId, cssW * 0.5, cssH * 0.87, unit, 1, {
+      state: state,
+      timeSec: timeSec || 0,
+      reduced: prefersReducedMotion()
+    });
 
     ctx.restore();
     ctx.restore();
-  }
-
-  function drawFaceFeatures(ctx, cx, cy, u, expression, color, skipMouth) {
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.lineWidth = Math.max(1.4, 2.2 * u);
-    ctx.lineCap = 'round';
-
-    var ex = 7 * u;
-    var ey = cy - 1 * u;
-
-    if (expression === 'win') {
-      ctx.beginPath();
-      ctx.arc(cx - ex, ey + 1 * u, 3.2 * u, Math.PI, 2 * Math.PI);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(cx + ex, ey + 1 * u, 3.2 * u, Math.PI, 2 * Math.PI);
-      ctx.stroke();
-    } else if (expression === 'lose') {
-      ctx.beginPath();
-      ctx.moveTo(cx - ex - 3 * u, ey - 1 * u);
-      ctx.lineTo(cx - ex + 3 * u, ey + 2 * u);
-      ctx.moveTo(cx + ex + 3 * u, ey - 1 * u);
-      ctx.lineTo(cx + ex - 3 * u, ey + 2 * u);
-      ctx.stroke();
-    } else if (expression === 'pinch') {
-      ctx.beginPath();
-      ctx.arc(cx - ex, ey, 3.4 * u, 0, Math.PI * 2);
-      ctx.arc(cx + ex, ey, 3.4 * u, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(cx - ex, ey, 1.3 * u, 0, Math.PI * 2);
-      ctx.arc(cx + ex, ey, 1.3 * u, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      ctx.beginPath();
-      ctx.arc(cx - ex, ey, 2.5 * u, 0, Math.PI * 2);
-      ctx.arc(cx + ex, ey, 2.5 * u, 0, Math.PI * 2);
-      ctx.fill();
-      if (expression === 'attack') {
-        ctx.beginPath();
-        ctx.moveTo(cx - ex - 4 * u, ey - 6 * u);
-        ctx.lineTo(cx - ex + 3 * u, ey - 3.5 * u);
-        ctx.moveTo(cx + ex + 4 * u, ey - 6 * u);
-        ctx.lineTo(cx + ex - 3 * u, ey - 3.5 * u);
-        ctx.stroke();
-      }
-    }
-
-    if (skipMouth) return;
-
-    var my = cy + 8 * u;
-    ctx.beginPath();
-    if (expression === 'win') {
-      ctx.arc(cx, my - 1 * u, 4.5 * u, 0.1 * Math.PI, 0.9 * Math.PI);
-    } else if (expression === 'attack') {
-      ctx.moveTo(cx - 4.5 * u, my + 1 * u);
-      ctx.quadraticCurveTo(cx, my - 3 * u, cx + 4.5 * u, my + 1 * u);
-    } else if (expression === 'pinch') {
-      ctx.arc(cx, my + 2 * u, 3 * u, 0, Math.PI * 2);
-    } else if (expression === 'lose') {
-      ctx.arc(cx, my + 4 * u, 4 * u, 1.15 * Math.PI, 1.85 * Math.PI);
-    } else {
-      ctx.arc(cx, my - 1 * u, 3.5 * u, 0.2 * Math.PI, 0.8 * Math.PI);
-    }
-    ctx.stroke();
   }
 
   function drawGlassSwatch(canvas, typeIdx) {
@@ -1059,7 +1762,9 @@
   root.SHIO = root.SHIO || {};
   root.SHIO.Render = {
     drawBoard: drawBoard,
+    ingestBoardEvents: ingestBoardEvents,
     drawGlassPiece: drawGlassPiece,
+    drawBattleStage: drawBattleStage,
     drawCharacterBust: drawCharacterBust,
     drawGlassSwatch: drawGlassSwatch
   };
