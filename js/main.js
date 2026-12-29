@@ -316,7 +316,12 @@
     var b1 = m.boards[1];
     var isCompactCpu = window.innerWidth < 900;
 
-    Render.drawBoard(els.canvasP1, b0, { showCursor: true, compact: false });
+    Render.drawBoard(els.canvasP1, b0, {
+      showCursor: true,
+      compact: false,
+      showSwipeHints: isCompactCpu,
+      touchFeedback: inputCtrl ? inputCtrl.getTouchFeedback() : null
+    });
     Render.drawBoard(els.canvasP2, b1, { showCursor: !isCompactCpu, compact: isCompactCpu });
     Render.drawBattleStage(els.stageCanvas, m, state.difficulty, state.animTimeSec);
 

@@ -26,6 +26,7 @@ body {
   width: 100%;
   min-height: 100%;
   overflow-x: hidden;
+  overscroll-behavior: none;
   background:
     radial-gradient(circle at 50% 0%, rgba(111, 211, 206, 0.14), transparent 48%),
     radial-gradient(circle at 18% 85%, rgba(240, 184, 41, 0.08), transparent 44%),
@@ -34,6 +35,14 @@ body {
   font-family: "Hiragino Sans", "Noto Sans JP", sans-serif;
   line-height: 1.5;
   -webkit-tap-highlight-color: transparent;
+}
+
+.battle-screen {
+  position: relative;
+  width: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 [hidden] {
@@ -720,21 +729,44 @@ button:disabled {
   margin-top: 12px;
 }
 
-/* ==================== Smartphone Portrait (< 900px, tested at 375px) ==================== */
+/* ==================== Smartphone Portrait (< 900px, tested at 375x812 & 375x667) ==================== */
 @media (max-width: 899px) {
   .app-shell {
-    padding: 6px 8px;
+    padding: 4px 8px calc(6px + env(safe-area-inset-bottom, 0px));
     justify-content: flex-start;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .screen-card,
+  .select-panel {
+    overflow-y: auto;
+    max-height: 100%;
   }
 
   .opponent-grid {
     grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .opponent-card {
+    padding: 12px;
+    gap: 4px;
+  }
+
+  .battle-screen {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
   }
 
   .battle-topbar {
-    padding: 3px 6px;
+    padding: 2px 6px;
     margin-bottom: 4px;
     gap: 4px;
+    flex: none;
   }
 
   .battle-topbar-right {
@@ -753,26 +785,34 @@ button:disabled {
 
   .battle-layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 86px;
+    grid-template-columns: minmax(0, 1fr) 68px;
     grid-template-areas:
       "center opp"
       "player player";
-    gap: 6px;
+    gap: 5px 6px;
     align-items: center;
+    flex: 1 1 auto;
+    min-height: 0;
   }
 
   .center-column {
     grid-area: center;
-    padding: 6px;
-    gap: 5px;
+    padding: 4px 6px;
+    gap: 3px;
+    border-radius: 12px;
   }
 
   .controls-guide {
     display: none;
   }
 
+  .stage-wrap {
+    gap: 2px;
+  }
+
   .battle-stage-canvas {
-    height: 86px;
+    height: 68px;
+    border-radius: 9px;
   }
 
   .stage-score-row {
@@ -780,76 +820,96 @@ button:disabled {
   }
 
   .wins-dots {
-    font-size: 0.85rem;
+    font-size: 0.8rem;
+  }
+
+  .vs-mark {
+    font-size: 0.74rem;
   }
 
   .attack-notice {
-    font-size: 0.72rem;
-    padding: 4px 6px;
-    min-height: 28px;
+    font-size: 0.7rem;
+    padding: 3px 6px;
+    min-height: 24px;
+    border-radius: 7px;
   }
 
   .board-column-opp {
     grid-area: opp;
-    gap: 3px;
+    gap: 2px;
   }
 
   .board-column-opp .board-header {
-    justify-content: center;
-  }
-
-  .board-column-opp .player-label {
-    font-size: 0.7rem;
-  }
-
-  .board-column-opp .sub-badge {
     display: none;
   }
 
   .board-column-opp .board-canvas {
-    width: 74px;
-    height: 136px;
+    width: 62px;
+    height: 112px;
+    border-radius: 6px;
   }
 
   .board-column-opp .tide-meter {
-    width: 74px;
-    height: 15px;
+    width: 62px;
+    height: 13px;
   }
 
   .board-column-opp .tide-meter-text {
-    font-size: 0.6rem;
+    font-size: 0.56rem;
   }
 
   .board-column-player {
     grid-area: player;
     gap: 4px;
+    --p1-max-h: clamp(300px, calc(100dvh - 274px), 546px);
+    --p1-w: min(calc(100vw - 16px), calc(var(--p1-max-h) * 7 / 13));
   }
 
   .board-column-player .board-header {
-    max-width: 224px;
+    display: none;
   }
 
   .board-column-player .board-canvas {
-    width: min(224px, calc(100vw - 24px));
-    height: calc(min(224px, calc(100vw - 24px)) * 1.82);
+    width: var(--p1-w);
+    height: calc(var(--p1-w) * 13 / 7);
+    border-radius: 10px;
   }
 
   .board-column-player .tide-meter {
-    width: min(224px, calc(100vw - 24px));
-    height: 22px;
+    width: var(--p1-w);
+    height: 18px;
   }
 
+  .board-column-player .tide-meter-text {
+    font-size: 0.7rem;
+  }
+
+  /* Wide ergonomic thumb-zone action bar at bottom */
   .action-round-bar {
-    margin-top: 6px;
-    gap: 18px;
+    margin-top: 4px;
+    gap: 8px;
+    width: 100%;
+    flex: none;
   }
 
   .btn-round {
-    width: 64px;
-    height: 64px;
-    min-width: 64px;
-    min-height: 64px;
-    font-size: 0.72rem;
+    flex: 1 1 0;
+    width: auto;
+    height: 52px;
+    min-width: 88px;
+    min-height: 52px;
+    border-radius: 999px;
+    font-size: 0.88rem;
+    letter-spacing: 0.04em;
+    padding: 0 8px;
+  }
+
+  .btn-round-swap {
+    flex: 1.2 1 0;
+  }
+
+  .btn-key-hint {
+    display: none;
   }
 
   .swatch-grid {

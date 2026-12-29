@@ -16,6 +16,8 @@
     var raiseKeyHeld = false;
     var raiseBtnHeld = false;
 
+    // Short FIFO swap queue so rapid multi-cell touch swipes execute smoothly across 4-tick swaps
+    var swapQueue = []; // [{ x, y }]
     var queued = {
       dx: 0,
       dy: 0,
@@ -25,6 +27,7 @@
     };
 
     var pointerDrag = null;
+    var touchFeedback = null; // { col, row, dir } rendered subtly on canvas while dragging
 
     function reset() {
       heldDirs.left = 0;
@@ -33,12 +36,22 @@
       heldDirs.down = 0;
       raiseKeyHeld = false;
       raiseBtnHeld = false;
+      swapQueue.length = 0;
       queued.dx = 0;
       queued.dy = 0;
       queued.swap = false;
       queued.tideFlip = false;
       queued.setCursor = null;
       pointerDrag = null;
+      touchFeedback = null;
+    }
+
+    function enqueueTouchSwap(x, y) {
+      var cx = Math.max(0, Math.min(CONFIG.COLS - 2, x));
+      var cy = Math.max(0, Math.min(CONFIG.ROWS - 1, y));
+      if (swapQueue.length < 3) {
+        swapQueue.push({ x: cx, y: cy });
+      }
     }
 
     function onKeyDown(e) {
@@ -89,9 +102,10 @@
       else if (code === 'KeyC') raiseKeyHeld = false;
     }
 
-    // Smartphone & Mouse direct stone manipulation:
-    // - Swipe/drag left or right on any stone to swap with its neighbor immediately
-    // - Tap an already-highlighted pair to swap it, or tap elsewhere to move cursor
+    // Smartphone & Mouse direct manipulation:
+    // 1. Continuous horizontal finger drag: carry a stone 1, 2, or 3+ cells left/right in a single swipe!
+    // 2. Tap an already-highlighted pair to swap immediately.
+    // 3. Tap another cell to move the cursor cleanly (can also press bottom Swap button).
     function bindCanvasPointer(canvas) {
       if (!canvas) return;
 
@@ -130,13 +144,16 @@
 
         pointerDrag = {
           pointerId: e.pointerId,
-          startCol: pos.col,
-          startRow: pos.row,
-          startPx: pos.px,
+          col: pos.col,
+          row: pos.row,
+          anchorPx: pos.px,
+          anchorPy: pos.py,
           cellSize: pos.cellSize,
-          swapped: false,
+          movedCount: 0,
           alreadyInCursor: alreadyInCursor
         };
+
+        touchFeedback = { col: pos.col, row: pos.row, dir: 0 };
 
         if (!alreadyInCursor) {
           queued.setCursor = { x: targetCurX, y: pos.row };
@@ -144,34 +161,67 @@
       });
 
       canvas.addEventListener('pointermove', function (e) {
-        if (!pointerDrag || pointerDrag.pointerId !== e.pointerId || pointerDrag.swapped) return;
+        if (!pointerDrag || pointerDrag.pointerId !== e.pointerId) return;
         if (!isGameplayActive()) {
           pointerDrag = null;
+          touchFeedback = null;
           return;
         }
+        e.preventDefault();
+        var m = canvas._boardMetrics;
         var rect = canvas.getBoundingClientRect();
         var px = e.clientX - rect.left;
-        var deltaX = px - pointerDrag.startPx;
-        var threshold = pointerDrag.cellSize * 0.26;
+        var py = e.clientY - rect.top;
+        var cellSize = m ? m.cellSize : pointerDrag.cellSize;
 
-        if (deltaX >= threshold && pointerDrag.startCol < CONFIG.COLS - 1) {
-          queued.setCursor = { x: pointerDrag.startCol, y: pointerDrag.startRow };
-          queued.swap = true;
-          pointerDrag.swapped = true;
-        } else if (deltaX <= -threshold && pointerDrag.startCol > 0) {
-          queued.setCursor = { x: pointerDrag.startCol - 1, y: pointerDrag.startRow };
-          queued.swap = true;
-          pointerDrag.swapped = true;
+        // Track row smoothly if finger moves vertically to a different row before swapping
+        if (m && Math.abs(py - pointerDrag.anchorPy) >= cellSize * 0.72) {
+          var newRow = Math.max(0, Math.min(CONFIG.ROWS - 1,
+            Math.floor((py - m.originY + (m.risePx || 0)) / cellSize)));
+          if (newRow !== pointerDrag.row) {
+            pointerDrag.row = newRow;
+            pointerDrag.anchorPy = py;
+            pointerDrag.alreadyInCursor = false;
+            queued.setCursor = {
+              x: Math.min(CONFIG.COLS - 2, pointerDrag.col),
+              y: newRow
+            };
+          }
+        }
+
+        var deltaX = px - pointerDrag.anchorPx;
+        // First swap triggers super responsively at 30% cell width; subsequent chained swaps at 75%
+        var threshold = pointerDrag.movedCount === 0 ? cellSize * 0.30 : cellSize * 0.72;
+
+        if (deltaX >= threshold && pointerDrag.col < CONFIG.COLS - 1) {
+          enqueueTouchSwap(pointerDrag.col, pointerDrag.row);
+          pointerDrag.col += 1;
+          pointerDrag.anchorPx += (pointerDrag.movedCount === 0 ? threshold : cellSize);
+          pointerDrag.movedCount += 1;
+          touchFeedback = { col: pointerDrag.col, row: pointerDrag.row, dir: 1 };
+        } else if (deltaX <= -threshold && pointerDrag.col > 0) {
+          enqueueTouchSwap(pointerDrag.col - 1, pointerDrag.row);
+          pointerDrag.col -= 1;
+          pointerDrag.anchorPx -= (pointerDrag.movedCount === 0 ? threshold : cellSize);
+          pointerDrag.movedCount += 1;
+          touchFeedback = { col: pointerDrag.col, row: pointerDrag.row, dir: -1 };
+        } else {
+          touchFeedback = {
+            col: pointerDrag.col,
+            row: pointerDrag.row,
+            dir: deltaX > 4 ? 1 : (deltaX < -4 ? -1 : 0)
+          };
         }
       });
 
       function endDrag(e) {
         if (!pointerDrag || pointerDrag.pointerId !== e.pointerId) return;
-        // Quick tap on already-selected cursor pair triggers swap cleanly on touch screens
-        if (!pointerDrag.swapped && pointerDrag.alreadyInCursor && isGameplayActive()) {
+        // Quick tap on already-selected cursor pair swaps immediately
+        if (pointerDrag.movedCount === 0 && pointerDrag.alreadyInCursor && isGameplayActive()) {
           queued.swap = true;
         }
         pointerDrag = null;
+        touchFeedback = null;
       }
       canvas.addEventListener('pointerup', endDrag);
       canvas.addEventListener('pointercancel', endDrag);
@@ -187,8 +237,9 @@
       }
       if (swapBtn) {
         swapBtn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
-        swapBtn.addEventListener('click', function () {
+        swapBtn.addEventListener('pointerdown', function (e) {
           if (!isGameplayActive()) return;
+          e.preventDefault();
           queued.swap = true;
         });
       }
@@ -197,6 +248,9 @@
         var startRaise = function (e) {
           if (!isGameplayActive()) return;
           e.preventDefault();
+          if (raiseBtn.setPointerCapture && e.pointerId !== undefined) {
+            try { raiseBtn.setPointerCapture(e.pointerId); } catch (_) {}
+          }
           raiseBtnHeld = true;
           raiseBtn.classList.add('is-pressed');
         };
@@ -207,15 +261,23 @@
         raiseBtn.addEventListener('pointerdown', startRaise);
         raiseBtn.addEventListener('pointerup', stopRaise);
         raiseBtn.addEventListener('pointercancel', stopRaise);
-        raiseBtn.addEventListener('pointerleave', stopRaise);
+        raiseBtn.addEventListener('lostpointercapture', stopRaise);
       }
     }
 
     function consumeTickInput(board) {
       var dx = queued.dx;
       var dy = queued.dy;
+      var doSwap = queued.swap;
 
-      if (queued.setCursor && board) {
+      // Process FIFO continuous-swipe queue smoothly once prior swap finishes
+      if (swapQueue.length > 0 && board && board.activeSwaps.length === 0) {
+        var nextSw = swapQueue.shift();
+        dx = nextSw.x - board.cursorX;
+        dy = nextSw.y - board.cursorY;
+        doSwap = true;
+        queued.setCursor = null;
+      } else if (queued.setCursor && board) {
         dx = queued.setCursor.x - board.cursorX;
         dy = queued.setCursor.y - board.cursorY;
         queued.setCursor = null;
@@ -238,7 +300,7 @@
       var result = {
         dx: dx,
         dy: dy,
-        swap: queued.swap,
+        swap: doSwap,
         tideFlip: queued.tideFlip,
         raise: raiseKeyHeld || raiseBtnHeld
       };
@@ -258,6 +320,7 @@
       bindCanvasPointer: bindCanvasPointer,
       bindTouchButtons: bindTouchButtons,
       consumeTickInput: consumeTickInput,
+      getTouchFeedback: function () { return touchFeedback; },
       reset: reset
     };
   }

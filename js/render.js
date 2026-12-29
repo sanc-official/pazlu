@@ -697,19 +697,54 @@
       var curW = cellSize * 2;
       var curH = cellSize;
 
+      // Subtle touch halo when user is actively sliding a stone with their finger
+      var tf = options.touchFeedback;
+      if (tf) {
+        var tx = originX + shakeX + (tf.col + 0.5) * cellSize;
+        var ty = originY + (tf.row + 0.5) * cellSize - risePx;
+        ctx.save();
+        ctx.fillStyle = 'rgba(255, 245, 194, 0.22)';
+        ctx.beginPath();
+        ctx.arc(tx, ty, cellSize * 0.62, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Dark halo for contrast on white Diamond stones
       ctx.strokeStyle = 'rgba(8, 16, 24, 0.85)';
       ctx.lineWidth = isCompact ? 3.5 : 5;
       ctx.strokeRect(curX + 1.5, curY + 1.5, curW - 3, curH - 3);
 
+      // Bright arcade gold-ivory cursor frame
       ctx.strokeStyle = '#FFF5C2';
       ctx.lineWidth = isCompact ? 2 : 3;
       ctx.strokeRect(curX + 1.5, curY + 1.5, curW - 3, curH - 3);
 
+      // Center swap indicator notches + subtle left/right drag chevrons on touch viewports
       if (!isCompact) {
         var midX = curX + cellSize;
         ctx.fillStyle = '#FFE37A';
         ctx.fillRect(midX - 2, curY - 1, 4, 5);
         ctx.fillRect(midX - 2, curY + curH - 4, 4, 5);
+
+        if (options.showSwipeHints) {
+          var cyMid = curY + curH * 0.5;
+          ctx.fillStyle = 'rgba(255, 245, 194, 0.82)';
+          // Tiny swap arrows on outer cursor edges
+          ctx.beginPath();
+          ctx.moveTo(curX - 6, cyMid);
+          ctx.lineTo(curX - 1, cyMid - 4);
+          ctx.lineTo(curX - 1, cyMid + 4);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.moveTo(curX + curW + 6, cyMid);
+          ctx.lineTo(curX + curW + 1, cyMid - 4);
+          ctx.lineTo(curX + curW + 1, cyMid + 4);
+          ctx.closePath();
+          ctx.fill();
+        }
       }
     }
 
