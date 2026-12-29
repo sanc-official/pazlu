@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>しおだま — ジェムストーン対戦パズル</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230D222C'/%3E%3Cpolygon points='10,4 22,4 28,10 28,22 22,28 10,28 4,22 4,10' fill='%23E85D4A' stroke='%23FFF2A6' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main class="app-shell">
+    <!-- ==================== 題名画面 ==================== -->
+    <section id="screen-title" class="screen-card" aria-label="題名画面">
+      <p class="title-eyebrow">浜辺の工房・ジェムストーン対戦パズル</p>
+      <h1 class="game-title">しおだま</h1>
+      <div class="title-gem-row" aria-hidden="true">
+        <canvas id="title-gem-0" class="title-gem-canvas" width="36" height="36"></canvas>
+        <canvas id="title-gem-1" class="title-gem-canvas" width="36" height="36"></canvas>
+        <canvas id="title-gem-2" class="title-gem-canvas" width="36" height="36"></canvas>
+        <canvas id="title-gem-3" class="title-gem-canvas" width="36" height="36"></canvas>
+        <canvas id="title-gem-4" class="title-gem-canvas" width="36" height="36"></canvas>
+        <canvas id="title-gem-5" class="title-gem-canvas" width="36" height="36"></canvas>
+      </div>
+      <p class="title-lead">
+        海で磨かれた宝石ストーンを左右に入れ替えて3個以上そろえ、
+        「潮返し」と連鎖で相手へ封印ストーンとうねりを送り込む対戦パズル。
+      </p>
+      <div class="title-portrait-wrap">
+        <canvas id="title-bust-nagi" class="portrait-canvas" width="82" height="82" aria-label="見習い職人ナギ"></canvas>
+        <span class="portrait-caption">見習い職人ナギ</span>
+      </div>
+      <div class="action-stack">
+        <button id="btn-to-select" type="button" class="btn-primary">対戦をはじめる</button>
+        <button id="btn-open-howto" type="button" class="btn-secondary">遊び方</button>
+      </div>
+    </section>
+
+    <!-- ==================== 相手えらび画面 ==================== -->
+    <section id="screen-select" class="select-panel" aria-label="相手えらび画面" hidden>
+      <div class="section-header">
+        <h2 class="section-title">対戦相手をえらぶ</h2>
+        <button id="btn-back-title" type="button" class="btn-secondary">題名へもどる</button>
+      </div>
+      <div class="opponent-grid">
+        <button type="button" class="opponent-card" data-difficulty="easy">
+          <span class="opp-tier">やさしい</span>
+          <canvas id="select-bust-easy" class="portrait-canvas" width="82" height="82" aria-label="ウミウシのモロ"></canvas>
+          <span class="opp-card-name">ウミウシのモロ</span>
+          <span class="opp-card-desc">のんびり浜辺を歩く工房仲間</span>
+          <span class="opp-card-meta">ストーン5種 ／ 潮返しなし</span>
+        </button>
+
+        <button type="button" class="opponent-card" data-difficulty="normal">
+          <span class="opp-tier">ふつう</span>
+          <canvas id="select-bust-normal" class="portrait-canvas" width="82" height="82" aria-label="灯台守のハクト"></canvas>
+          <span class="opp-card-name">灯台守のハクト</span>
+          <span class="opp-card-desc">潮目を読む落ち着いた番人</span>
+          <span class="opp-card-meta">ストーン5種 ／ ピンチで潮返し</span>
+        </button>
+
+        <button type="button" class="opponent-card" data-difficulty="hard">
+          <span class="opp-tier is-hard">つよい</span>
+          <canvas id="select-bust-hard" class="portrait-canvas" width="82" height="82" aria-label="嵐鳥のガラン"></canvas>
+          <span class="opp-card-name">嵐鳥のガラン</span>
+          <span class="opp-card-desc">大波と連鎖を操る凄腕</span>
+          <span class="opp-card-meta">ストーン6種 ／ 連鎖で潮返し</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== 対戦画面 ==================== -->
+    <section id="screen-battle" class="battle-screen" aria-label="対戦画面" hidden>
+      <div class="battle-topbar">
+        <div class="battle-topbar-left">
+          <span id="round-label" class="round-badge">第1本</span>
+          <span id="match-clock" class="clock-badge">0:00</span>
+        </div>
+        <button id="btn-pause" type="button" class="btn-icon" aria-label="一時停止">一時停止</button>
+      </div>
+
+      <div class="battle-layout">
+        <div class="board-column board-column-player">
+          <div class="board-header">
+            <span class="player-label">見習い職人ナギ</span>
+            <span class="sub-badge">あなた</span>
+          </div>
+          <canvas id="canvas-p1" class="board-canvas" width="304" height="548" aria-label="自分の盤面"></canvas>
+          <div class="tide-meter" aria-label="自分の潮ゲージ">
+            <div id="p1-tide-fill" class="tide-meter-fill"></div>
+            <span id="p1-tide-text" class="tide-meter-text">潮 0/30</span>
+          </div>
+        </div>
+
+        <div class="center-column">
+          <div class="busts-row">
+            <div class="bust-box">
+              <canvas id="bust-p1" width="78" height="78" aria-label="ナギの表情"></canvas>
+              <span id="p1-wins" class="wins-dots" aria-label="自分の本数">○○</span>
+            </div>
+            <span class="vs-mark">VS</span>
+            <div class="bust-box">
+              <canvas id="bust-p2" width="78" height="78" aria-label="相手の表情"></canvas>
+              <span id="p2-wins" class="wins-dots" aria-label="相手の本数">○○</span>
+            </div>
+          </div>
+
+          <div id="attack-notice" class="attack-notice is-calm" role="status" aria-live="polite">
+            波おだやか
+          </div>
+
+          <dl class="controls-guide">
+            <dt>移動</dt>
+            <dd>矢印キー（スマホはタップ）</dd>
+            <dt>入れ替え</dt>
+            <dd>Z / Space（左右になぞる）</dd>
+            <dt>潮返し（潮30）</dt>
+            <dd>X キー</dd>
+            <dt>せり上げ</dt>
+            <dd>C 長押し</dd>
+            <dt>一時停止</dt>
+            <dd>P / Esc</dd>
+          </dl>
+        </div>
+
+        <div class="board-column board-column-opp">
+          <div class="board-header">
+            <span id="opp-name" class="player-label">ウミウシのモロ</span>
+            <span id="opp-level-badge" class="sub-badge">やさしい</span>
+          </div>
+          <canvas id="canvas-p2" class="board-canvas" width="304" height="548" aria-label="相手の盤面"></canvas>
+          <div class="tide-meter" aria-label="相手の潮ゲージ">
+            <div id="p2-tide-fill" class="tide-meter-fill"></div>
+            <span id="p2-tide-text" class="tide-meter-text">潮 0/30</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 下部丸ボタン（PCクリック・スマホ片手操作両対応） -->
+      <div class="action-round-bar">
+        <button id="btn-tide" type="button" class="btn-round btn-round-tide" disabled>潮返し<br><small>[X]</small></button>
+        <button id="btn-swap" type="button" class="btn-round btn-round-swap">入れ替え<br><small>[Z]</small></button>
+        <button id="btn-raise" type="button" class="btn-round btn-round-raise">せり上げ<br><small>[C]</small></button>
+      </div>
+    </section>
+
+    <!-- ==================== カウントダウン / 本数決着バナー ==================== -->
+    <div id="overlay-banner" class="banner-overlay" hidden>
+      <div class="banner-box">
+        <div id="banner-title" class="banner-title">第1本</div>
+        <div id="banner-sub" class="banner-sub">3</div>
+      </div>
+    </div>
+
+    <!-- ==================== 一時停止オーバーレイ ==================== -->
+    <div id="overlay-pause" class="overlay-backdrop" role="dialog" aria-modal="true" aria-label="一時停止" hidden>
+      <div class="overlay-card">
+        <h2>一時停止</h2>
+        <div class="action-stack">
+          <button id="btn-resume" type="button" class="btn-primary">つづける</button>
+          <button id="btn-restart" type="button" class="btn-secondary">最初から</button>
+          <button id="btn-quit-select" type="button" class="btn-secondary">相手えらびへ</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 結果オーバーレイ ==================== -->
+    <div id="overlay-result" class="overlay-backdrop" role="dialog" aria-modal="true" aria-label="対戦結果" hidden>
+      <div class="overlay-card">
+        <h2 id="result-title" class="result-title">勝ち！</h2>
+        <div class="result-busts">
+          <canvas id="result-bust-p1" width="82" height="82" aria-label="ナギ"></canvas>
+          <canvas id="result-bust-p2" width="82" height="82" aria-label="相手"></canvas>
+        </div>
+        <p id="result-score" class="result-score">ナギ 2 - 0 モロ</p>
+        <p id="result-stats" class="result-stats"></p>
+        <div class="action-stack">
+          <button id="btn-rematch" type="button" class="btn-primary">もう一度</button>
+          <button id="btn-change-opp" type="button" class="btn-secondary">相手を変える</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 遊び方モーダル ==================== -->
+    <div id="modal-howto" class="overlay-backdrop" role="dialog" aria-modal="true" aria-label="遊び方" hidden>
+      <div class="overlay-card howto-card">
+        <h2>しおだまの遊び方</h2>
+        <ul class="howto-list">
+          <li><strong>入れ替え：</strong>カーソル内の左右2マスを入れ替え、同じストーンを縦か横に3個以上並べると砕けて消えます。</li>
+          <li><strong>潮返し：</strong>ストーンを30個消して潮ゲージが満タンになると使えます。6秒間重力が上向きになり、新たな並びで連鎖を狙えます。</li>
+          <li><strong>攻撃（海藻封印・うねり）：</strong>4個以上の同時消しや2連鎖以上で相手に攻撃。予告の2秒間に攻撃し返すと打ち消せます。海藻で封印されたストーンは隣で消すとほどけます。</li>
+          <li><strong>勝ち負け：</strong>天井にストーンがある状態でせり上がれない時間が3秒続くと負け。2本先取で勝利です。</li>
+          <li><strong>操作：</strong>PCは矢印＋Z/Space（入替）・X（潮返し）・C長押し（せり上げ）・P/Esc（一時停止）。スマホは盤面を左右になぞるか、タップ＆丸ボタンで遊べます。</li>
+        </ul>
+        <div class="swatch-grid" aria-label="ストーンの種類">
+          <div class="swatch-item"><canvas id="swatch-0" class="swatch-canvas" width="34" height="34"></canvas><span>貝（紅八角）</span></div>
+          <div class="swatch-item"><canvas id="swatch-1" class="swatch-canvas" width="34" height="34"></canvas><span>錨（蒼四角）</span></div>
+          <div class="swatch-item"><canvas id="swatch-2" class="swatch-canvas" width="34" height="34"></canvas><span>魚（翠六角）</span></div>
+          <div class="swatch-item"><canvas id="swatch-3" class="swatch-canvas" width="34" height="34"></canvas><span>月（黄丸切）</span></div>
+          <div class="swatch-item"><canvas id="swatch-4" class="swatch-canvas" width="34" height="34"></canvas><span>鈴（紫盾切）</span></div>
+          <div class="swatch-item"><canvas id="swatch-5" class="swatch-canvas" width="34" height="34"></canvas><span>波（白菱切・つよい限定）</span></div>
+        </div>
+        <div class="modal-footer">
+          <button id="btn-close-howto" type="button" class="btn-primary">とじる</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="js/config.js"></script>
+  <script src="js/core.js"></script>
+  <script src="js/cpu.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/input.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>

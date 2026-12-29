@@ -1,0 +1,1194 @@
+(function (root) {
+  'use strict';
+
+  var CONFIG = (typeof module !== 'undefined' && module.exports)
+    ? require('./config.js')
+    : root.SHIO.CONFIG;
+
+  // Deterministic seeded PRNG (Mulberry32) - no Math.random, no Date
+  function createRng(seed) {
+    var s = (seed === undefined ? 1 : seed) >>> 0;
+    return {
+      state: s,
+      next: function () {
+        this.state = (this.state + 0x6D2B79F5) >>> 0;
+        var t = this.state;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      },
+      nextInt: function (max) {
+        if (max <= 1) return 0;
+        return Math.floor(this.next() * max);
+      },
+      clone: function () {
+        return createRng(this.state);
+      }
+    };
+  }
+
+  function calcSimAttack(clearedCount) {
+    if (clearedCount >= 6) return CONFIG.SIM_ATTACK_6_PLUS;
+    if (clearedCount === 5) return CONFIG.SIM_ATTACK_5;
+    if (clearedCount === 4) return CONFIG.SIM_ATTACK_4;
+    return 0;
+  }
+
+  function calcChainAttack(chainCount) {
+    if (chainCount <= 1) return 0;
+    if (CONFIG.CHAIN_ATTACK_TABLE[chainCount] !== undefined) {
+      return CONFIG.CHAIN_ATTACK_TABLE[chainCount];
+    }
+    if (chainCount >= 5) {
+      return CONFIG.CHAIN_ATTACK_TABLE[4] + (chainCount - 4) * CONFIG.CHAIN_ATTACK_5PLUS_STEP;
+    }
+    return 0;
+  }
+
+  function createCell(type, opts) {
+    opts = opts || {};
+    return {
+      type: type,
+      state: opts.state || 'idle', // 'idle' | 'swapping' | 'hover' | 'falling' | 'matching' | 'clearing'
+      timer: opts.timer || 0,
+      seaweed: Boolean(opts.seaweed),
+      chainFlag: Boolean(opts.chainFlag),
+      popped: Boolean(opts.popped),
+      swapDir: opts.swapDir || 0,
+      matchGroupId: opts.matchGroupId || 0
+    };
+  }
+
+  function cloneCell(cell) {
+    if (!cell) return null;
+    return {
+      type: cell.type,
+      state: cell.state,
+      timer: cell.timer,
+      seaweed: cell.seaweed,
+      chainFlag: cell.chainFlag,
+      popped: cell.popped,
+      swapDir: cell.swapDir,
+      matchGroupId: cell.matchGroupId
+    };
+  }
+
+  function createEmptyGrid() {
+    var grid = [];
+    for (var r = 0; r < CONFIG.ROWS; r++) {
+      var row = [];
+      for (var c = 0; c < CONFIG.COLS; c++) {
+        row.push(null);
+      }
+      grid.push(row);
+    }
+    return grid;
+  }
+
+  // Generate a new bottom row that creates no horizontal 3-in-a-row
+  // and no vertical 3-in-a-row with the existing bottom 2 rows.
+  function generateSafeRow(grid, rng, numTypes) {
+    var row = new Array(CONFIG.COLS);
+    var r1 = CONFIG.ROWS - 1;
+    var r2 = CONFIG.ROWS - 2;
+    for (var c = 0; c < CONFIG.COLS; c++) {
+      var forbidden = [];
+      if (c >= 2 && row[c - 1] === row[c - 2]) {
+        forbidden.push(row[c - 1]);
+      }
+      var c1 = grid[r1][c];
+      var c2 = grid[r2][c];
+      if (c1 && c2 && c1.type === c2.type && !c1.seaweed && !c2.seaweed) {
+        forbidden.push(c1.type);
+      }
+      var candidates = [];
+      for (var t = 0; t < numTypes; t++) {
+        if (forbidden.indexOf(t) === -1) {
+          candidates.push(t);
+        }
+      }
+      if (candidates.length === 0) {
+        row[c] = rng.nextInt(numTypes);
+      } else {
+        row[c] = candidates[rng.nextInt(candidates.length)];
+      }
+    }
+    return row;
+  }
+
+  function populateInitialGrid(grid, rng, numTypes, initialRows) {
+    var startRow = CONFIG.ROWS - initialRows;
+    for (var r = startRow; r < CONFIG.ROWS; r++) {
+      for (var c = 0; c < CONFIG.COLS; c++) {
+        var forbidden = [];
+        if (c >= 2 && grid[r][c - 1] && grid[r][c - 2] &&
+            grid[r][c - 1].type === grid[r][c - 2].type) {
+          forbidden.push(grid[r][c - 1].type);
+        }
+        if (r >= startRow + 2 && grid[r - 1][c] && grid[r - 2][c] &&
+            grid[r - 1][c].type === grid[r - 2][c].type) {
+          forbidden.push(grid[r - 1][c].type);
+        }
+        var candidates = [];
+        for (var t = 0; t < numTypes; t++) {
+          if (forbidden.indexOf(t) === -1) {
+            candidates.push(t);
+          }
+        }
+        var chosen = candidates.length > 0
+          ? candidates[rng.nextInt(candidates.length)]
+          : rng.nextInt(numTypes);
+        grid[r][c] = createCell(chosen);
+      }
+    }
+  }
+
+  function createBoard(options) {
+    options = options || {};
+    var seed = options.seed !== undefined ? options.seed : 1;
+    var numTypes = options.numTypes || CONFIG.NORMAL_TYPES;
+    var rng = createRng(seed);
+    var grid = createEmptyGrid();
+
+    if (!options.empty) {
+      var initRows = options.initialRows !== undefined ? options.initialRows : CONFIG.INITIAL_ROWS;
+      populateInitialGrid(grid, rng, numTypes, initRows);
+    }
+
+    var nextRow = options.empty
+      ? generateSafeRow(grid, rng, numTypes)
+      : generateSafeRow(grid, rng, numTypes);
+
+    return {
+      grid: grid,
+      nextRow: nextRow,
+      numTypes: numTypes,
+      rng: rng,
+
+      cursorX: Math.floor((CONFIG.COLS - 1) / 2), // col 3 (covers 3 and 4)
+      cursorY: CONFIG.ROWS - 3,                   // row 9
+
+      gravity: 1,            // +1 down (normal), -1 up (潮返し)
+      tideGauge: 0,          // 0..30
+      tideTimer: 0,          // >0 during 潮返し (360 ticks)
+      tideWaveTimer: 0,      // visual wave sweep timer
+
+      chainCount: 0,
+      maxChainSeen: 0,
+      totalCleared: 0,
+      totalAttackSent: 0,
+      lastClearAttack: 0,
+
+      activeSwaps: [],       // [{ x, y, timer }]
+      matchGroups: [],       // [{ id, cells:[{r,c}], phase, timer, poppedCount, chain, attackValue }]
+      nextMatchGroupId: 1,
+
+      riseProgress: 0,       // [0, 1)
+      elapsedTicks: 0,
+
+      incomingAttack: 0,
+      incomingTimer: 0,
+      swellShakeTimer: 0,
+
+      dangerTimer: 0,        // 0..180
+      lost: false,
+
+      // Short-lived animation cues (for renderer)
+      expressionTimer: 0,
+      expressionState: 'normal', // 'normal' | 'attack' | 'pinch' | 'win' | 'lose'
+      lastEvents: []
+    };
+  }
+
+  // Create a stripped simulation copy for CPU (NO rng state, NO nextRow peeking!)
+  function cloneBoardForSimulation(board) {
+    var grid = createEmptyGrid();
+    for (var r = 0; r < CONFIG.ROWS; r++) {
+      for (var c = 0; c < CONFIG.COLS; c++) {
+        grid[r][c] = cloneCell(board.grid[r][c]);
+      }
+    }
+    var activeSwaps = [];
+    for (var i = 0; i < board.activeSwaps.length; i++) {
+      var sw = board.activeSwaps[i];
+      activeSwaps.push({ x: sw.x, y: sw.y, timer: sw.timer });
+    }
+    var matchGroups = [];
+    for (var j = 0; j < board.matchGroups.length; j++) {
+      var mg = board.matchGroups[j];
+      var cellsCopy = [];
+      for (var k = 0; k < mg.cells.length; k++) {
+        cellsCopy.push({ r: mg.cells[k].r, c: mg.cells[k].c });
+      }
+      matchGroups.push({
+        id: mg.id,
+        cells: cellsCopy,
+        phase: mg.phase,
+        timer: mg.timer,
+        poppedCount: mg.poppedCount,
+        chain: mg.chain,
+        attackValue: mg.attackValue
+      });
+    }
+    return {
+      grid: grid,
+      nextRow: null, // Explicitly stripped so CPU cannot peek at unseen/preview rows
+      numTypes: board.numTypes,
+      rng: null,     // Explicitly stripped so CPU cannot peek at RNG
+      cursorX: board.cursorX,
+      cursorY: board.cursorY,
+      gravity: board.gravity,
+      tideGauge: board.tideGauge,
+      tideTimer: board.tideTimer,
+      tideWaveTimer: 0,
+      chainCount: board.chainCount,
+      maxChainSeen: board.maxChainSeen,
+      totalCleared: board.totalCleared,
+      totalAttackSent: board.totalAttackSent,
+      lastClearAttack: 0,
+      activeSwaps: activeSwaps,
+      matchGroups: matchGroups,
+      nextMatchGroupId: board.nextMatchGroupId,
+      riseProgress: 0,
+      elapsedTicks: board.elapsedTicks,
+      incomingAttack: board.incomingAttack,
+      incomingTimer: board.incomingTimer,
+      swellShakeTimer: 0,
+      dangerTimer: board.dangerTimer,
+      lost: board.lost,
+      expressionTimer: 0,
+      expressionState: 'normal',
+      lastEvents: [],
+      isSimulation: true
+    };
+  }
+
+  function isSwapOccupied(board, r, c) {
+    for (var i = 0; i < board.activeSwaps.length; i++) {
+      var sw = board.activeSwaps[i];
+      if (sw.y === r && (sw.x === c || sw.x + 1 === c)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isCellSwappable(cell) {
+    if (!cell) return true; // empty cell is swappable (unless both empty)
+    if (cell.seaweed) return false;
+    return cell.state === 'idle';
+  }
+
+  function canSwapAt(board, x, y) {
+    if (board.lost) return false;
+    if (x < 0 || x >= CONFIG.COLS - 1 || y < 0 || y >= CONFIG.ROWS) return false;
+    if (isSwapOccupied(board, y, x) || isSwapOccupied(board, y, x + 1)) return false;
+
+    var left = board.grid[y][x];
+    var right = board.grid[y][x + 1];
+    if (!left && !right) return false;
+    if (!isCellSwappable(left) || !isCellSwappable(right)) return false;
+
+    // Prevent swapping into an empty cell if a falling cell is immediately about to enter it
+    var fromR = y - board.gravity;
+    if (fromR >= 0 && fromR < CONFIG.ROWS) {
+      if (!left && board.grid[fromR][x] && board.grid[fromR][x].state === 'falling') {
+        return false;
+      }
+      if (!right && board.grid[fromR][x + 1] && board.grid[fromR][x + 1].state === 'falling') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function trySwap(board) {
+    var x = board.cursorX;
+    var y = board.cursorY;
+    if (!canSwapAt(board, x, y)) {
+      return false;
+    }
+    var left = board.grid[y][x];
+    var right = board.grid[y][x + 1];
+    if (left) {
+      left.state = 'swapping';
+      left.timer = CONFIG.SWAP_TICKS;
+      left.swapDir = 1;
+      left.chainFlag = false;
+    }
+    if (right) {
+      right.state = 'swapping';
+      right.timer = CONFIG.SWAP_TICKS;
+      right.swapDir = -1;
+      right.chainFlag = false;
+    }
+    board.activeSwaps.push({
+      x: x,
+      y: y,
+      timer: CONFIG.SWAP_TICKS
+    });
+    board.lastEvents.push({ type: 'swapStart', x: x, y: y });
+    return true;
+  }
+
+  // Mark cells that will move due to a gravity flip as chain-eligible
+  function markGravityFlipMovers(board, newGravity) {
+    for (var c = 0; c < CONFIG.COLS; c++) {
+      var sawGap = false;
+      if (newGravity === -1) {
+        // Floating toward row 0
+        for (var r = 0; r < CONFIG.ROWS; r++) {
+          var cell = board.grid[r][c];
+          if (!cell) {
+            sawGap = true;
+          } else if (sawGap && cell.state !== 'matching' && cell.state !== 'clearing') {
+            cell.chainFlag = true;
+          }
+        }
+      } else {
+        // Falling toward row ROWS-1
+        for (var r2 = CONFIG.ROWS - 1; r2 >= 0; r2--) {
+          var cell2 = board.grid[r2][c];
+          if (!cell2) {
+            sawGap = true;
+          } else if (sawGap && cell2.state !== 'matching' && cell2.state !== 'clearing') {
+            cell2.chainFlag = true;
+          }
+        }
+      }
+    }
+  }
+
+  function tryTideFlip(board) {
+    if (board.lost) return false;
+    if (board.tideTimer > 0) return false;
+    if (board.tideGauge < CONFIG.TIDE_GAUGE_MAX) return false;
+
+    board.tideGauge = 0;
+    board.tideTimer = CONFIG.TIDE_DURATION_TICKS;
+    board.tideWaveTimer = CONFIG.TIDE_WAVE_TICKS;
+    board.gravity = -1;
+    markGravityFlipMovers(board, -1);
+    board.lastEvents.push({ type: 'tideFlipStart' });
+    return true;
+  }
+
+  function getAutoRiseTicksPerRow(elapsedTicks) {
+    var steps = Math.floor(elapsedTicks / CONFIG.RISE_SPEEDUP_INTERVAL_TICKS);
+    var ticks = CONFIG.RISE_INITIAL_TICKS / Math.pow(1 + CONFIG.RISE_SPEEDUP_RATE, steps);
+    return Math.max(CONFIG.RISE_MIN_TICKS, ticks);
+  }
+
+  function hasTopRowGlass(board) {
+    for (var c = 0; c < CONFIG.COLS; c++) {
+      var cell = board.grid[0][c];
+      if (cell) {
+        // If gravity is down and cell is actively falling/hovering out of row 0, don't count as ceiling-stuck
+        if (board.gravity === 1 && (cell.state === 'falling' || cell.state === 'hover')) {
+          continue;
+        }
+        return true;
+      }
+    }
+    for (var i = 0; i < board.activeSwaps.length; i++) {
+      if (board.activeSwaps[i].y === 0) return true;
+    }
+    return false;
+  }
+
+  function pushNextRow(board) {
+    if (hasTopRowGlass(board)) return false;
+
+    // Shift grid rows 1..ROWS-1 up to 0..ROWS-2
+    for (var r = 0; r < CONFIG.ROWS - 1; r++) {
+      board.grid[r] = board.grid[r + 1];
+    }
+    var newBottom = new Array(CONFIG.COLS);
+    for (var c = 0; c < CONFIG.COLS; c++) {
+      newBottom[c] = createCell(board.nextRow[c]);
+    }
+    board.grid[CONFIG.ROWS - 1] = newBottom;
+
+    // Shift cursor and active swaps up by 1 row
+    board.cursorY = Math.max(0, board.cursorY - 1);
+    for (var i = 0; i < board.activeSwaps.length; i++) {
+      board.activeSwaps[i].y = Math.max(0, board.activeSwaps[i].y - 1);
+    }
+    for (var j = 0; j < board.matchGroups.length; j++) {
+      var cells = board.matchGroups[j].cells;
+      for (var k = 0; k < cells.length; k++) {
+        cells[k].r = Math.max(0, cells[k].r - 1);
+      }
+    }
+
+    if (board.rng) {
+      board.nextRow = generateSafeRow(board.grid, board.rng, board.numTypes);
+    }
+    board.lastEvents.push({ type: 'rise' });
+    return true;
+  }
+
+  function findMatches(board) {
+    var matched = [];
+    var seen = [];
+    for (var r = 0; r < CONFIG.ROWS; r++) {
+      seen[r] = new Array(CONFIG.COLS);
+    }
+
+    function eligible(r, c) {
+      var cell = board.grid[r][c];
+      return cell !== null && cell.state === 'idle' && !cell.seaweed;
+    }
+
+    // Horizontal runs
+    for (var hr = 0; hr < CONFIG.ROWS; hr++) {
+      var hc = 0;
+      while (hc < CONFIG.COLS) {
+        if (!eligible(hr, hc)) {
+          hc++;
+          continue;
+        }
+        var t = board.grid[hr][hc].type;
+        var end = hc + 1;
+        while (end < CONFIG.COLS && eligible(hr, end) && board.grid[hr][end].type === t) {
+          end++;
+        }
+        if (end - hc >= 3) {
+          for (var k = hc; k < end; k++) {
+            seen[hr][k] = true;
+          }
+        }
+        hc = end;
+      }
+    }
+
+    // Vertical runs
+    for (var vc = 0; vc < CONFIG.COLS; vc++) {
+      var vr = 0;
+      while (vr < CONFIG.ROWS) {
+        if (!eligible(vr, vc)) {
+          vr++;
+          continue;
+        }
+        var vt = board.grid[vr][vc].type;
+        var vend = vr + 1;
+        while (vend < CONFIG.ROWS && eligible(vend, vc) && board.grid[vend][vc].type === vt) {
+          vend++;
+        }
+        if (vend - vr >= 3) {
+          for (var m = vr; m < vend; m++) {
+            seen[m][vc] = true;
+          }
+        }
+        vr = vend;
+      }
+    }
+
+    for (var rr = 0; rr < CONFIG.ROWS; rr++) {
+      for (var cc = 0; cc < CONFIG.COLS; cc++) {
+        if (seen[rr][cc]) {
+          matched.push({ r: rr, c: cc });
+        }
+      }
+    }
+    return matched;
+  }
+
+  function stepSwaps(board) {
+    var remaining = [];
+    for (var i = 0; i < board.activeSwaps.length; i++) {
+      var sw = board.activeSwaps[i];
+      sw.timer--;
+      var left = board.grid[sw.y][sw.x];
+      var right = board.grid[sw.y][sw.x + 1];
+      if (sw.timer > 0) {
+        if (left) left.timer = sw.timer;
+        if (right) right.timer = sw.timer;
+        remaining.push(sw);
+      } else {
+        // Complete swap
+        board.grid[sw.y][sw.x] = right;
+        board.grid[sw.y][sw.x + 1] = left;
+        if (left) {
+          left.state = 'idle';
+          left.timer = 0;
+          left.swapDir = 0;
+          left.chainFlag = false;
+        }
+        if (right) {
+          right.state = 'idle';
+          right.timer = 0;
+          right.swapDir = 0;
+          right.chainFlag = false;
+        }
+        board.lastEvents.push({ type: 'swapComplete', x: sw.x, y: sw.y });
+      }
+    }
+    board.activeSwaps = remaining;
+  }
+
+  function stepMatchGroups(board, clearAffectedCols) {
+    var remaining = [];
+    for (var i = 0; i < board.matchGroups.length; i++) {
+      var mg = board.matchGroups[i];
+      if (mg.phase === 'matching') {
+        mg.timer--;
+        for (var a = 0; a < mg.cells.length; a++) {
+          var ac = board.grid[mg.cells[a].r][mg.cells[a].c];
+          if (ac) ac.timer = mg.timer;
+        }
+        if (mg.timer <= 0) {
+          mg.phase = 'clearing';
+          mg.timer = 0;
+          mg.poppedCount = 0;
+          for (var b = 0; b < mg.cells.length; b++) {
+            var bc = board.grid[mg.cells[b].r][mg.cells[b].c];
+            if (bc) {
+              bc.state = 'clearing';
+              bc.timer = 0;
+            }
+          }
+        }
+        remaining.push(mg);
+      } else {
+        mg.timer++;
+        while (mg.poppedCount < mg.cells.length &&
+               mg.timer >= (mg.poppedCount + 1) * CONFIG.POP_INTERVAL_TICKS) {
+          var pos = mg.cells[mg.poppedCount];
+          var cell = board.grid[pos.r][pos.c];
+          if (cell) {
+            cell.popped = true;
+          }
+          if (board.tideTimer === 0) {
+            board.tideGauge = Math.min(CONFIG.TIDE_GAUGE_MAX, board.tideGauge + 1);
+          }
+          board.totalCleared++;
+          board.lastEvents.push({
+            type: 'pop',
+            r: pos.r,
+            c: pos.c,
+            typeId: cell ? cell.type : 0,
+            chain: mg.chain,
+            index: mg.poppedCount
+          });
+          mg.poppedCount++;
+        }
+
+        if (mg.poppedCount >= mg.cells.length) {
+          // Remove all cells in group & unwrap adjacent seaweed
+          var unwrapped = 0;
+          var dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+          for (var d = 0; d < mg.cells.length; d++) {
+            var p = mg.cells[d];
+            board.grid[p.r][p.c] = null;
+            clearAffectedCols[p.c] = true;
+            for (var n = 0; n < dirs.length; n++) {
+              var nr = p.r + dirs[n][0];
+              var nc = p.c + dirs[n][1];
+              if (nr >= 0 && nr < CONFIG.ROWS && nc >= 0 && nc < CONFIG.COLS) {
+                var neighbor = board.grid[nr][nc];
+                if (neighbor && neighbor.seaweed) {
+                  neighbor.seaweed = false;
+                  unwrapped++;
+                  board.lastEvents.push({ type: 'seaweedUnwrap', r: nr, c: nc });
+                }
+              }
+            }
+          }
+          if (unwrapped > 0) {
+            board.lastEvents.push({ type: 'seaweedUnwrapTotal', count: unwrapped });
+          }
+        } else {
+          remaining.push(mg);
+        }
+      }
+    }
+    board.matchGroups = remaining;
+  }
+
+  function stepGravity(board, clearAffectedCols) {
+    var g = board.gravity;
+    var rStart = g === 1 ? CONFIG.ROWS - 1 : 0;
+    var rEnd = g === 1 ? -1 : CONFIG.ROWS;
+    var rStep = g === 1 ? -1 : 1;
+
+    function isSupportedAt(r, c) {
+      var nr = r + g;
+      if (nr < 0 || nr >= CONFIG.ROWS) return true;
+      if (isSwapOccupied(board, nr, c)) return true;
+      var below = board.grid[nr][c];
+      if (!below) return false;
+      return below.state === 'idle' ||
+             below.state === 'matching' ||
+             below.state === 'clearing' ||
+             below.state === 'swapping';
+    }
+
+    for (var c = 0; c < CONFIG.COLS; c++) {
+      var colHasClearChain = Boolean(clearAffectedCols[c]);
+      for (var r = rStart; r !== rEnd; r += rStep) {
+        var cell = board.grid[r][c];
+        if (!cell) continue;
+        if (cell.state === 'matching' || cell.state === 'clearing' || cell.state === 'swapping') {
+          continue;
+        }
+
+        var supported = isSupportedAt(r, c);
+        if (cell.state === 'idle') {
+          if (!supported) {
+            cell.state = 'hover';
+            cell.timer = CONFIG.FALL_DELAY_TICKS;
+            if (colHasClearChain) {
+              cell.chainFlag = true;
+            } else {
+              var nrCheck = r + g;
+              if (nrCheck >= 0 && nrCheck < CONFIG.ROWS &&
+                  board.grid[nrCheck][c] && board.grid[nrCheck][c].chainFlag) {
+                cell.chainFlag = true;
+              }
+            }
+          }
+        } else if (cell.state === 'hover') {
+          if (supported) {
+            cell.state = 'idle';
+            cell.timer = 0;
+          } else {
+            cell.timer--;
+            if (cell.timer <= 0) {
+              cell.state = 'falling';
+              cell.timer = 0;
+              var targetR = r + g;
+              if (targetR >= 0 && targetR < CONFIG.ROWS &&
+                  board.grid[targetR][c] === null && !isSwapOccupied(board, targetR, c)) {
+                board.grid[targetR][c] = cell;
+                board.grid[r][c] = null;
+                if (isSupportedAt(targetR, c)) {
+                  cell.state = 'idle';
+                }
+              } else if (isSupportedAt(r, c)) {
+                cell.state = 'idle';
+              }
+            }
+          }
+        } else if (cell.state === 'falling') {
+          var nextR = r + g;
+          if (nextR >= 0 && nextR < CONFIG.ROWS &&
+              board.grid[nextR][c] === null && !isSwapOccupied(board, nextR, c)) {
+            board.grid[nextR][c] = cell;
+            board.grid[r][c] = null;
+            if (isSupportedAt(nextR, c)) {
+              cell.state = 'idle';
+            }
+          } else {
+            cell.state = 'idle';
+          }
+        }
+      }
+    }
+  }
+
+  function stepMatches(board) {
+    var matched = findMatches(board);
+    var emittedAttack = 0;
+    if (matched.length > 0) {
+      var hasChainFlag = false;
+      for (var i = 0; i < matched.length; i++) {
+        var cell = board.grid[matched[i].r][matched[i].c];
+        if (cell && cell.chainFlag) {
+          hasChainFlag = true;
+          break;
+        }
+      }
+
+      var prevChain = board.chainCount;
+      if (hasChainFlag) {
+        board.chainCount = board.chainCount === 0 ? 2 : board.chainCount + 1;
+      } else if (board.chainCount === 0) {
+        board.chainCount = 1;
+      }
+      if (board.chainCount > board.maxChainSeen) {
+        board.maxChainSeen = board.chainCount;
+      }
+
+      var simAtk = calcSimAttack(matched.length);
+      var chainAtkDelta = hasChainFlag
+        ? (calcChainAttack(board.chainCount) - calcChainAttack(prevChain))
+        : 0;
+      emittedAttack = simAtk + chainAtkDelta;
+      board.lastClearAttack = emittedAttack;
+      if (emittedAttack > 0) {
+        board.totalAttackSent += emittedAttack;
+        board.expressionState = 'attack';
+        board.expressionTimer = 45;
+      }
+
+      var groupId = board.nextMatchGroupId++;
+      for (var j = 0; j < matched.length; j++) {
+        var mc = board.grid[matched[j].r][matched[j].c];
+        mc.state = 'matching';
+        mc.timer = CONFIG.FLASH_TICKS;
+        mc.chainFlag = false;
+        mc.popped = false;
+        mc.matchGroupId = groupId;
+      }
+
+      board.matchGroups.push({
+        id: groupId,
+        cells: matched,
+        phase: 'matching',
+        timer: CONFIG.FLASH_TICKS,
+        poppedCount: 0,
+        chain: board.chainCount,
+        attackValue: emittedAttack
+      });
+
+      board.lastEvents.push({
+        type: 'match',
+        count: matched.length,
+        chain: board.chainCount,
+        attackValue: emittedAttack
+      });
+    }
+    return emittedAttack;
+  }
+
+  function stepChainResetAndCleanup(board) {
+    var anyMoving = false;
+    for (var r = 0; r < CONFIG.ROWS; r++) {
+      for (var c = 0; c < CONFIG.COLS; c++) {
+        var cell = board.grid[r][c];
+        if (!cell) continue;
+        if (cell.state === 'idle') {
+          // Idle cells have already been checked by stepMatches this tick
+          cell.chainFlag = false;
+        } else if (cell.state === 'hover' || cell.state === 'falling') {
+          anyMoving = true;
+        }
+      }
+    }
+    if (!anyMoving && board.matchGroups.length === 0) {
+      board.chainCount = 0;
+    }
+  }
+
+  function applyAttackToBoard(board, attackValue) {
+    if (attackValue <= 0 || board.lost) return { swellRows: 0, seaweedAdded: 0 };
+
+    // 1. Swell (うねり): 1 row per 4 attack, max 3 rows at once
+    var swellRows = Math.min(CONFIG.MAX_SWELL_ROWS, Math.floor(attackValue / CONFIG.ATTACK_PER_SWELL));
+    var actualSwell = 0;
+    for (var s = 0; s < swellRows; s++) {
+      if (pushNextRow(board)) {
+        actualSwell++;
+      } else {
+        break;
+      }
+    }
+    if (swellRows > 0) {
+      board.swellShakeTimer = CONFIG.SWELL_SHAKE_TICKS;
+      board.lastEvents.push({ type: 'swell', rows: actualSwell, requested: swellRows });
+    }
+
+    // 2. Seaweed (海藻): 2 per attack value, randomly picked starting from upper rows
+    var targetSeaweed = attackValue * CONFIG.SEAWEED_PER_ATTACK;
+    var added = 0;
+    for (var r = 0; r < CONFIG.ROWS && added < targetSeaweed; r++) {
+      var eligibleCols = [];
+      for (var c = 0; c < CONFIG.COLS; c++) {
+        var cell = board.grid[r][c];
+        if (cell && !cell.seaweed &&
+            cell.state !== 'matching' && cell.state !== 'clearing' && cell.state !== 'swapping') {
+          eligibleCols.push(c);
+        }
+      }
+      // Fisher-Yates shuffle using seeded PRNG
+      if (board.rng) {
+        for (var i = eligibleCols.length - 1; i > 0; i--) {
+          var j = board.rng.nextInt(i + 1);
+          var tmp = eligibleCols[i];
+          eligibleCols[i] = eligibleCols[j];
+          eligibleCols[j] = tmp;
+        }
+      }
+      for (var k = 0; k < eligibleCols.length && added < targetSeaweed; k++) {
+        board.grid[r][eligibleCols[k]].seaweed = true;
+        added++;
+      }
+    }
+    if (added > 0) {
+      board.lastEvents.push({ type: 'seaweedAdded', count: added });
+    }
+    return { swellRows: actualSwell, seaweedAdded: added };
+  }
+
+  // Step a single board by 1 tick (60Hz). Returns emitted attack value for this tick.
+  function stepBoard(board, input) {
+    input = input || {};
+    board.lastEvents = [];
+    board.lastClearAttack = 0;
+
+    if (board.lost) return 0;
+
+    // 1. Handle player/CPU inputs
+    if (input.dx) {
+      board.cursorX = Math.max(0, Math.min(CONFIG.COLS - 2, board.cursorX + input.dx));
+    }
+    if (input.dy) {
+      board.cursorY = Math.max(0, Math.min(CONFIG.ROWS - 1, board.cursorY + input.dy));
+    }
+    if (input.swap) {
+      trySwap(board);
+    }
+    if (input.tideFlip) {
+      tryTideFlip(board);
+    }
+
+    // 2. Tide-flip timer
+    if (board.tideWaveTimer > 0) {
+      board.tideWaveTimer--;
+    }
+    if (board.swellShakeTimer > 0) {
+      board.swellShakeTimer--;
+    }
+    if (board.expressionTimer > 0) {
+      board.expressionTimer--;
+      if (board.expressionTimer === 0) {
+        board.expressionState = 'normal';
+      }
+    }
+    if (board.tideTimer > 0) {
+      board.tideTimer--;
+      if (board.tideTimer === 0) {
+        board.gravity = 1;
+        board.tideWaveTimer = CONFIG.TIDE_WAVE_TICKS;
+        markGravityFlipMovers(board, 1);
+        board.lastEvents.push({ type: 'tideFlipEnd' });
+      }
+    }
+
+    // 3. Active swaps
+    stepSwaps(board);
+
+    // 4. Match groups (flashing -> popping -> removal & seaweed unwrap)
+    var clearAffectedCols = {};
+    stepMatchGroups(board, clearAffectedCols);
+
+    // 5. Gravity, hover, and falling
+    stepGravity(board, clearAffectedCols);
+
+    // 6. Match detection
+    var emittedAttack = stepMatches(board);
+
+    // 7. Clear stale chain flags on settled idle cells & reset chain if board is quiet
+    stepChainResetAndCleanup(board);
+
+    // 8. Rising & ceiling danger timer (skipped in simulation mode where rising isn't simulated)
+    var isClearing = board.matchGroups.length > 0;
+    var isTideFlip = board.tideTimer > 0;
+    if (!board.isSimulation) {
+      if (!isTideFlip && !isClearing) {
+        if (hasTopRowGlass(board)) {
+          board.riseProgress = 0;
+          board.dangerTimer++;
+          if (board.dangerTimer >= CONFIG.DANGER_GRACE_TICKS) {
+            board.lost = true;
+            board.lastEvents.push({ type: 'lose' });
+          }
+        } else {
+          board.dangerTimer = 0;
+          if (!input.disableRise) {
+            var autoTicks = getAutoRiseTicksPerRow(board.elapsedTicks);
+            var delta = input.raise ? (1 / CONFIG.MANUAL_RISE_TICKS) : (1 / autoTicks);
+            board.riseProgress += delta;
+            if (board.riseProgress >= 1) {
+              board.riseProgress = 0;
+              pushNextRow(board);
+            }
+          }
+        }
+      } else if (!isTideFlip && !hasTopRowGlass(board)) {
+        board.dangerTimer = 0;
+      }
+    }
+
+    board.elapsedTicks++;
+    return emittedAttack;
+  }
+
+  function isBoardPinch(board) {
+    if (board.dangerTimer > 0) return true;
+    for (var r = 0; r <= CONFIG.PINCH_TOP_ROW; r++) {
+      for (var c = 0; c < CONFIG.COLS; c++) {
+        if (board.grid[r][c]) return true;
+      }
+    }
+    return false;
+  }
+
+  function getBoardHeight(board) {
+    for (var r = 0; r < CONFIG.ROWS; r++) {
+      for (var c = 0; c < CONFIG.COLS; c++) {
+        if (board.grid[r][c]) {
+          return CONFIG.ROWS - r;
+        }
+      }
+    }
+    return 0;
+  }
+
+  function getColumnHeight(board, col) {
+    for (var r = 0; r < CONFIG.ROWS; r++) {
+      if (board.grid[r][col]) {
+        return CONFIG.ROWS - r;
+      }
+    }
+    return 0;
+  }
+
+  function isBoardQuiet(board) {
+    if (board.matchGroups.length > 0 || board.activeSwaps.length > 0) return false;
+    for (var r = 0; r < CONFIG.ROWS; r++) {
+      for (var c = 0; c < CONFIG.COLS; c++) {
+        var cell = board.grid[r][c];
+        if (cell && cell.state !== 'idle') return false;
+      }
+    }
+    return true;
+  }
+
+  // Offset attacks between two boards and advance incoming timers
+  function resolveAttackExchange(b0, atk0, b1, atk1) {
+    // First, each player's outgoing attack offsets their own pending incoming attack
+    if (atk0 > 0 && b0.incomingAttack > 0) {
+      var cancel0 = Math.min(atk0, b0.incomingAttack);
+      b0.incomingAttack -= cancel0;
+      atk0 -= cancel0;
+      if (b0.incomingAttack === 0) b0.incomingTimer = 0;
+      b0.lastEvents.push({ type: 'offset', value: cancel0 });
+    }
+    if (atk1 > 0 && b1.incomingAttack > 0) {
+      var cancel1 = Math.min(atk1, b1.incomingAttack);
+      b1.incomingAttack -= cancel1;
+      atk1 -= cancel1;
+      if (b1.incomingAttack === 0) b1.incomingTimer = 0;
+      b1.lastEvents.push({ type: 'offset', value: cancel1 });
+    }
+
+    // Second, simultaneous outgoing attacks cancel each other
+    if (atk0 > 0 && atk1 > 0) {
+      var mutual = Math.min(atk0, atk1);
+      atk0 -= mutual;
+      atk1 -= mutual;
+      b0.lastEvents.push({ type: 'offset', value: mutual });
+      b1.lastEvents.push({ type: 'offset', value: mutual });
+    }
+
+    // Third, remaining outgoing attacks go to opponent's incoming warning queue
+    if (atk0 > 0) {
+      if (b1.incomingAttack === 0) {
+        b1.incomingTimer = CONFIG.ATTACK_WARNING_TICKS;
+      }
+      b1.incomingAttack += atk0;
+      b1.lastEvents.push({ type: 'incomingQueued', value: atk0, total: b1.incomingAttack });
+    }
+    if (atk1 > 0) {
+      if (b0.incomingAttack === 0) {
+        b0.incomingTimer = CONFIG.ATTACK_WARNING_TICKS;
+      }
+      b0.incomingAttack += atk1;
+      b0.lastEvents.push({ type: 'incomingQueued', value: atk1, total: b0.incomingAttack });
+    }
+
+    // Fourth, advance incoming timers and deliver when ready
+    var boards = [b0, b1];
+    for (var i = 0; i < 2; i++) {
+      var b = boards[i];
+      if (b.incomingAttack > 0) {
+        if (b.incomingTimer > 0) {
+          b.incomingTimer--;
+        }
+        if (b.incomingTimer === 0 && b.matchGroups.length === 0 && b.tideTimer === 0) {
+          var val = b.incomingAttack;
+          b.incomingAttack = 0;
+          applyAttackToBoard(b, val);
+        }
+      }
+    }
+  }
+
+  // Create a Best-of-3 match (2本先取)
+  function createMatch(options) {
+    options = options || {};
+    var seed = options.seed !== undefined ? options.seed : 12345;
+    var numTypes = options.numTypes || CONFIG.NORMAL_TYPES;
+    var targetWins = options.targetWins || CONFIG.TARGET_WINS;
+    var countdownTicks = options.countdownTicks !== undefined ? options.countdownTicks : 0;
+
+    var match = {
+      seed: seed >>> 0,
+      numTypes: numTypes,
+      targetWins: targetWins,
+      countdownDefault: countdownTicks,
+      round: 1,
+      wins: [0, 0],
+      boards: [null, null],
+      phase: 'countdown', // 'countdown' | 'playing' | 'roundOver' | 'matchOver'
+      phaseTimer: 0,
+      roundWinner: -1,    // 0, 1, or -1 (draw / none)
+      matchWinner: -1,
+      totalTicks: 0
+    };
+
+    startRound(match);
+    return match;
+  }
+
+  function startRound(match) {
+    var roundSeed0 = (match.seed ^ Math.imul(match.round, 0x9E3779B1)) >>> 0;
+    var roundSeed1 = (match.seed ^ Math.imul(match.round, 0x85EBCA77) ^ 0x27D4EB2D) >>> 0;
+    match.boards = [
+      createBoard({ seed: roundSeed0, numTypes: match.numTypes }),
+      createBoard({ seed: roundSeed1, numTypes: match.numTypes })
+    ];
+    match.roundWinner = -1;
+    if (match.countdownDefault > 0) {
+      match.phase = 'countdown';
+      match.phaseTimer = match.countdownDefault;
+    } else {
+      match.phase = 'playing';
+      match.phaseTimer = 0;
+    }
+  }
+
+  function stepMatch(match, input0, input1) {
+    match.totalTicks++;
+
+    if (match.phase === 'countdown') {
+      match.phaseTimer--;
+      if (match.phaseTimer <= 0) {
+        match.phase = 'playing';
+      }
+      return match;
+    }
+
+    if (match.phase === 'roundOver') {
+      match.phaseTimer--;
+      if (match.phaseTimer <= 0) {
+        match.round++;
+        startRound(match);
+      }
+      return match;
+    }
+
+    if (match.phase === 'matchOver') {
+      return match;
+    }
+
+    var b0 = match.boards[0];
+    var b1 = match.boards[1];
+
+    var atk0 = stepBoard(b0, input0);
+    var atk1 = stepBoard(b1, input1);
+
+    resolveAttackExchange(b0, atk0, b1, atk1);
+
+    if (b0.lost || b1.lost) {
+      if (b0.lost && b1.lost) {
+        // Simultaneous draw round -> replay round without awarding point
+        match.roundWinner = -1;
+      } else if (b1.lost) {
+        match.roundWinner = 0;
+        match.wins[0]++;
+      } else {
+        match.roundWinner = 1;
+        match.wins[1]++;
+      }
+
+      if (match.wins[0] >= match.targetWins) {
+        match.matchWinner = 0;
+        match.phase = 'matchOver';
+      } else if (match.wins[1] >= match.targetWins) {
+        match.matchWinner = 1;
+        match.phase = 'matchOver';
+      } else {
+        match.phase = 'roundOver';
+        match.phaseTimer = match.countdownDefault > 0 ? 90 : 1;
+      }
+    }
+
+    return match;
+  }
+
+  // Deterministic snapshot for equality/reproducibility verification
+  function serializeBoard(board) {
+    var gridSnap = [];
+    for (var r = 0; r < CONFIG.ROWS; r++) {
+      var rowSnap = [];
+      for (var c = 0; c < CONFIG.COLS; c++) {
+        var cell = board.grid[r][c];
+        rowSnap.push(cell ? [
+          cell.type, cell.state, cell.timer,
+          cell.seaweed ? 1 : 0, cell.chainFlag ? 1 : 0, cell.popped ? 1 : 0
+        ] : null);
+      }
+      gridSnap.push(rowSnap);
+    }
+    return JSON.stringify({
+      grid: gridSnap,
+      nextRow: board.nextRow,
+      rng: board.rng ? board.rng.state : null,
+      cursorX: board.cursorX,
+      cursorY: board.cursorY,
+      gravity: board.gravity,
+      tideGauge: board.tideGauge,
+      tideTimer: board.tideTimer,
+      chainCount: board.chainCount,
+      totalCleared: board.totalCleared,
+      totalAttackSent: board.totalAttackSent,
+      riseProgress: Math.round(board.riseProgress * 1e9),
+      elapsedTicks: board.elapsedTicks,
+      incomingAttack: board.incomingAttack,
+      incomingTimer: board.incomingTimer,
+      dangerTimer: board.dangerTimer,
+      lost: board.lost
+    });
+  }
+
+  var Core = {
+    createRng: createRng,
+    calcSimAttack: calcSimAttack,
+    calcChainAttack: calcChainAttack,
+    createCell: createCell,
+    cloneCell: cloneCell,
+    createEmptyGrid: createEmptyGrid,
+    generateSafeRow: generateSafeRow,
+    createBoard: createBoard,
+    cloneBoardForSimulation: cloneBoardForSimulation,
+    canSwapAt: canSwapAt,
+    trySwap: trySwap,
+    tryTideFlip: tryTideFlip,
+    getAutoRiseTicksPerRow: getAutoRiseTicksPerRow,
+    hasTopRowGlass: hasTopRowGlass,
+    pushNextRow: pushNextRow,
+    findMatches: findMatches,
+    applyAttackToBoard: applyAttackToBoard,
+    resolveAttackExchange: resolveAttackExchange,
+    stepBoard: stepBoard,
+    isBoardPinch: isBoardPinch,
+    getBoardHeight: getBoardHeight,
+    getColumnHeight: getColumnHeight,
+    isBoardQuiet: isBoardQuiet,
+    createMatch: createMatch,
+    startRound: startRound,
+    stepMatch: stepMatch,
+    serializeBoard: serializeBoard
+  };
+
+  if (root && typeof root === 'object') {
+    root.SHIO = root.SHIO || {};
+    root.SHIO.Core = Core;
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = Core;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
