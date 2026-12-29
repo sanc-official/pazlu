@@ -2,60 +2,71 @@
   'use strict';
 
   // Pure Web Audio API synthesizer for "しおだま"
-  // - Original 8-bar pentatonic marimba/xylophone BGM + gentle wave noise
-  // - Smooth 1.2x pinch tempo acceleration when either player nears the ceiling
-  // - Synthesized sound effects (move, swap, pop w/ chain semitone climb, tideFlip, damage, swell, offset, win, lose)
-  // - Separate BGM / SE mute toggles persisted in localStorage
+  // - Loud, clear, punchy 4-part arcade coastal BGM (lead + chords + bass + drums + subtle wave bed)
+  // - Smooth 1.2x pinch tempo acceleration + urgent rhythm boost when either board nears the top
+  // - Bulletproof desktop + iOS Safari unlock (click / touchend / pointerdown / keydown + silent buffer)
+  // - Built-in AnalyserNode metering for live output verification
 
   var STORAGE_KEY_BGM = 'shiodama_bgm_muted';
   var STORAGE_KEY_SE = 'shiodama_se_muted';
 
-  // Pentatonic scale MIDI notes (C major pentatonic: C, D, E, G, A)
-  // 8 bars x 8 eighth-notes = 64 steps, original cheerful coastal workshop melody
+  // Original 8-bar (64 eighth-note steps) C-major pentatonic upbeat arcade melody
   var MELODY_STEPS = [
     // Bar 1
-    72, 0, 76, 79, 76, 0, 74, 72,
+    72, 0, 76, 79, 76, 79, 84, 0,
     // Bar 2
-    74, 0, 76, 79, 81, 0, 79, 0,
+    81, 0, 79, 76, 74, 76, 79, 0,
     // Bar 3
-    84, 0, 81, 79, 76, 0, 79, 76,
+    84, 0, 81, 79, 76, 79, 81, 0,
     // Bar 4
-    74, 72, 74, 76, 74, 0, 0, 0,
+    79, 76, 74, 72, 74, 0, 79, 0,
     // Bar 5
     72, 0, 74, 76, 79, 0, 81, 79,
     // Bar 6
-    84, 0, 81, 79, 81, 0, 84, 0,
+    84, 0, 86, 84, 81, 0, 79, 0,
     // Bar 7
-    86, 0, 84, 81, 79, 0, 76, 74,
+    86, 0, 84, 81, 79, 76, 74, 76,
     // Bar 8
-    72, 76, 79, 76, 72, 0, 0, 0
+    79, 76, 74, 72, 72, 0, 0, 0
   ];
 
-  // Warm marimba bass accompaniment (64 eighth-note steps)
+  // Warm rhythmic chord stabs on offbeats (MIDI note arrays, 8 bars = 8 chord changes)
+  var BAR_CHORDS = [
+    [60, 64, 67], // C
+    [62, 67, 71], // G/D
+    [57, 60, 64], // Am
+    [55, 59, 62], // G
+    [60, 64, 67], // C
+    [57, 60, 64], // Am
+    [53, 57, 60], // F
+    [55, 60, 64]  // C/G
+  ];
+
+  // Bouncy arcade bassline (64 eighth-note steps)
   var BASS_STEPS = [
-    48, 0, 0, 55, 48, 0, 55, 0,
-    50, 0, 0, 57, 50, 0, 55, 0,
-    52, 0, 0, 59, 57, 0, 55, 0,
-    50, 0, 55, 0, 55, 0, 50, 0,
-    48, 0, 0, 55, 52, 0, 55, 0,
-    57, 0, 0, 60, 55, 0, 57, 0,
-    50, 0, 57, 0, 55, 0, 52, 0,
-    48, 0, 55, 0, 48, 0, 0, 0
+    48, 0, 55, 0, 48, 0, 52, 55,
+    50, 0, 55, 0, 50, 0, 55, 57,
+    45, 0, 52, 0, 45, 0, 52, 55,
+    43, 0, 50, 0, 43, 47, 50, 55,
+    48, 0, 55, 0, 52, 0, 55, 0,
+    45, 0, 52, 0, 48, 0, 52, 55,
+    41, 0, 48, 0, 43, 0, 50, 0,
+    48, 0, 55, 0, 48, 0, 55, 0
   ];
 
-  // Subtle harmony chime on pinch mode (active when tempoMultiplier > 1)
-  var PINCH_ACCENT_STEPS = [
-    0, 84, 0, 88, 0, 84, 0, 86,
-    0, 86, 0, 88, 0, 91, 0, 88,
-    0, 91, 0, 88, 0, 84, 0, 86,
-    0, 84, 0, 86, 0, 88, 0, 86,
-    0, 84, 0, 86, 0, 88, 0, 91,
-    0, 93, 0, 91, 0, 88, 0, 91,
+  // Extra energetic high-octave sparkle notes played during pinch (1.2x tempo)
+  var PINCH_HIGH_STEPS = [
+    0, 84, 0, 88, 0, 91, 0, 88,
+    0, 86, 0, 91, 0, 88, 0, 86,
+    0, 88, 0, 91, 0, 93, 0, 91,
+    0, 86, 0, 88, 0, 91, 0, 86,
+    0, 84, 0, 88, 0, 91, 0, 93,
+    0, 96, 0, 93, 0, 91, 0, 88,
     0, 93, 0, 91, 0, 88, 0, 86,
-    0, 84, 0, 88, 0, 84, 0, 0
+    0, 88, 0, 91, 0, 84, 0, 0
   ];
 
-  var BASE_BPM = 122;
+  var BASE_BPM = 128;
   var PINCH_TEMPO_MULT = 1.2;
 
   function midiToFreq(midi) {
@@ -78,13 +89,17 @@
 
   function createAudioManager() {
     var ctx = null;
+    var compressor = null;
     var masterGain = null;
     var bgmGain = null;
     var seGain = null;
+    var analyser = null;
+    var analyserBuf = null;
     var waveNode = null;
     var waveGain = null;
     var waveLfo = null;
     var noiseBuffer = null;
+    var iosBufferUnlocked = false;
 
     var unlocked = false;
     var bgmMuted = loadBool(STORAGE_KEY_BGM);
@@ -98,6 +113,7 @@
     var stepIndex = 0;
     var nextNoteTime = 0;
     var schedulerTimer = null;
+    var notesScheduled = 0;
 
     function ensureContext() {
       if (ctx) return ctx;
@@ -105,19 +121,34 @@
       if (!AudioCtx) return null;
 
       ctx = new AudioCtx();
+
+      // Master dynamics chain for loud, clear, non-clipping playback on PC & phones
+      compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -12;
+      compressor.knee.value = 12;
+      compressor.ratio.value = 4;
+      compressor.attack.value = 0.005;
+      compressor.release.value = 0.15;
+
       masterGain = ctx.createGain();
-      masterGain.gain.value = 0.85;
-      masterGain.connect(ctx.destination);
+      masterGain.gain.value = 0.95;
+
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyserBuf = new Float32Array(analyser.fftSize);
 
       bgmGain = ctx.createGain();
-      bgmGain.gain.value = bgmMuted ? 0 : 0.42;
-      bgmGain.connect(masterGain);
+      bgmGain.gain.value = bgmMuted ? 0 : 0.78;
 
       seGain = ctx.createGain();
-      seGain.gain.value = seMuted ? 0 : 0.62;
-      seGain.connect(masterGain);
+      seGain.gain.value = seMuted ? 0 : 0.85;
 
-      // Create reusable 2-second white noise buffer for ocean surf & percussive hits
+      bgmGain.connect(compressor);
+      seGain.connect(compressor);
+      compressor.connect(masterGain);
+      masterGain.connect(analyser);
+      analyser.connect(ctx.destination);
+
       var sampleRate = ctx.sampleRate;
       noiseBuffer = ctx.createBuffer(1, sampleRate * 2, sampleRate);
       var data = noiseBuffer.getChannelData(0);
@@ -137,18 +168,17 @@
 
       var filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.value = 260;
-      filter.Q.value = 0.7;
+      filter.frequency.value = 320;
+      filter.Q.value = 0.6;
 
       waveGain = ctx.createGain();
       waveGain.gain.value = 0;
 
-      // Slow surf swell modulation
       waveLfo = ctx.createOscillator();
       waveLfo.type = 'sine';
-      waveLfo.frequency.value = 0.14;
+      waveLfo.frequency.value = 0.16;
       var lfoDepth = ctx.createGain();
-      lfoDepth.gain.value = 95;
+      lfoDepth.gain.value = 110;
       waveLfo.connect(lfoDepth);
       lfoDepth.connect(filter.frequency);
 
@@ -163,109 +193,240 @@
     function updateWaveBedLevel() {
       if (!ctx || !waveGain) return;
       var now = ctx.currentTime;
-      var target = (bgmPlaying && !bgmPaused && !bgmMuted) ? (pinchMode ? 0.11 : 0.08) : 0;
+      var target = (bgmPlaying && !bgmPaused && !bgmMuted) ? 0.055 : 0;
       waveGain.gain.cancelScheduledValues(now);
-      waveGain.gain.setTargetAtTime(target, now, 0.12);
+      waveGain.gain.setTargetAtTime(target, now, 0.1);
+    }
+
+    function kickSchedulerIfReady() {
+      if (!ctx || ctx.state !== 'running') return;
+      if (bgmPlaying && !bgmPaused) {
+        startScheduler();
+        schedulerTick();
+        updateWaveBedLevel();
+      }
     }
 
     function unlock() {
       var c = ensureContext();
       if (!c) return;
-      if (c.state === 'suspended') {
-        c.resume().catch(function () {});
-      }
       unlocked = true;
-      if (bgmPlaying && !bgmPaused) {
-        startScheduler();
-        updateWaveBedLevel();
+
+      // Play a 1-sample silent buffer synchronously inside user gesture (unlocks iOS Safari reliably)
+      if (!iosBufferUnlocked) {
+        try {
+          var silentBuf = c.createBuffer(1, 1, 22050);
+          var src = c.createBufferSource();
+          src.buffer = silentBuf;
+          src.connect(c.destination);
+          src.start(0);
+          iosBufferUnlocked = true;
+        } catch (_) {}
+      }
+
+      if (c.state !== 'running') {
+        try {
+          var p = c.resume();
+          if (p && typeof p.then === 'function') {
+            p.then(function () {
+              kickSchedulerIfReady();
+            }).catch(function () {});
+          }
+        } catch (_) {}
+      } else {
+        kickSchedulerIfReady();
       }
     }
 
-    // Marimba / xylophone voice
-    function playMarimba(time, freq, duration, volume, detuneCents) {
+    // ---- BGM Voices ----
+    // Bright arcade marimba-synth lead (clearly audible on phone & laptop speakers!)
+    function playLeadVoice(time, freq, duration, volume) {
+      if (!ctx || !bgmGain) return;
+      var osc1 = ctx.createOscillator();
+      var osc2 = ctx.createOscillator();
+      var filter = ctx.createBiquadFilter();
+      var gain = ctx.createGain();
+
+      osc1.type = 'square';
+      osc1.frequency.setValueAtTime(freq, time);
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(freq, time);
+      osc2.detune.setValueAtTime(6, time);
+
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(2600, time);
+      filter.frequency.exponentialRampToValueAtTime(1100, time + duration);
+
+      var g1 = ctx.createGain();
+      g1.gain.value = 0.35;
+      var g2 = ctx.createGain();
+      g2.gain.value = 0.75;
+
+      gain.gain.setValueAtTime(0.0001, time);
+      gain.gain.linearRampToValueAtTime(volume, time + 0.01);
+      gain.gain.setValueAtTime(volume * 0.72, time + Math.min(0.05, duration * 0.35));
+      gain.gain.exponentialRampToValueAtTime(0.001, time + duration);
+
+      osc1.connect(g1);
+      osc2.connect(g2);
+      g1.connect(filter);
+      g2.connect(filter);
+      filter.connect(gain);
+      gain.connect(bgmGain);
+
+      osc1.start(time);
+      osc2.start(time);
+      osc1.stop(time + duration + 0.02);
+      osc2.stop(time + duration + 0.02);
+    }
+
+    // Punchy arcade bass voice
+    function playBassVoice(time, freq, duration, volume) {
       if (!ctx || !bgmGain) return;
       var osc = ctx.createOscillator();
-      var overtone = ctx.createOscillator();
+      var sub = ctx.createOscillator();
+      var filter = ctx.createBiquadFilter();
       var gain = ctx.createGain();
-      var overGain = ctx.createGain();
 
-      osc.type = 'triangle';
+      osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(freq, time);
-      if (detuneCents) osc.detune.setValueAtTime(detuneCents, time);
+      sub.type = 'triangle';
+      sub.frequency.setValueAtTime(freq, time);
 
-      overtone.type = 'sine';
-      overtone.frequency.setValueAtTime(freq * 4, time); // wooden bar 4th harmonic
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(620, time);
+      filter.frequency.exponentialRampToValueAtTime(280, time + duration);
+
+      var gOsc = ctx.createGain();
+      gOsc.gain.value = 0.38;
+      var gSub = ctx.createGain();
+      gSub.gain.value = 0.85;
 
       gain.gain.setValueAtTime(0.0001, time);
       gain.gain.linearRampToValueAtTime(volume, time + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.0008, time + duration);
+      gain.gain.exponentialRampToValueAtTime(0.001, time + duration);
 
-      overGain.gain.setValueAtTime(0.0001, time);
-      overGain.gain.linearRampToValueAtTime(volume * 0.22, time + 0.005);
-      overGain.gain.exponentialRampToValueAtTime(0.0005, time + Math.min(0.06, duration * 0.4));
-
-      osc.connect(gain);
-      overtone.connect(overGain);
-      overGain.connect(gain);
+      osc.connect(gOsc);
+      sub.connect(gSub);
+      gOsc.connect(filter);
+      gSub.connect(filter);
+      filter.connect(gain);
       gain.connect(bgmGain);
 
       osc.start(time);
-      overtone.start(time);
+      sub.start(time);
       osc.stop(time + duration + 0.02);
-      overtone.stop(time + duration + 0.02);
+      sub.stop(time + duration + 0.02);
     }
 
-    // Soft rhythmic woodblock pulse (intensifies in pinch mode)
-    function playWoodTick(time, accent, isPinch) {
+    // Soft rhythmic chord pluck
+    function playChordVoice(time, midis, duration, volume) {
+      if (!ctx || !bgmGain) return;
+      for (var i = 0; i < midis.length; i++) {
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(midiToFreq(midis[i]), time);
+        gain.gain.setValueAtTime(0.0001, time);
+        gain.gain.linearRampToValueAtTime(volume, time + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, time + duration);
+        osc.connect(gain);
+        gain.connect(bgmGain);
+        osc.start(time);
+        osc.stop(time + duration + 0.02);
+      }
+    }
+
+    // Soft kick drum
+    function playKick(time, volume) {
       if (!ctx || !bgmGain) return;
       var osc = ctx.createOscillator();
       var gain = ctx.createGain();
       osc.type = 'sine';
-      var baseF = accent ? (isPinch ? 980 : 780) : (isPinch ? 620 : 520);
-      osc.frequency.setValueAtTime(baseF, time);
-      osc.frequency.exponentialRampToValueAtTime(baseF * 0.65, time + 0.035);
-
-      var vol = accent ? (isPinch ? 0.14 : 0.08) : (isPinch ? 0.08 : 0.035);
+      osc.frequency.setValueAtTime(140, time);
+      osc.frequency.exponentialRampToValueAtTime(44, time + 0.1);
       gain.gain.setValueAtTime(0.0001, time);
-      gain.gain.linearRampToValueAtTime(vol, time + 0.003);
-      gain.gain.exponentialRampToValueAtTime(0.0008, time + 0.045);
-
+      gain.gain.linearRampToValueAtTime(volume, time + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.001, time + 0.13);
       osc.connect(gain);
       gain.connect(bgmGain);
       osc.start(time);
-      osc.stop(time + 0.055);
+      osc.stop(time + 0.15);
+    }
+
+    // Crisp hi-hat / snare noise
+    function playHat(time, isSnare, volume) {
+      if (!ctx || !bgmGain || !noiseBuffer) return;
+      var src = ctx.createBufferSource();
+      src.buffer = noiseBuffer;
+      var filter = ctx.createBiquadFilter();
+      filter.type = isSnare ? 'bandpass' : 'highpass';
+      filter.frequency.setValueAtTime(isSnare ? 1900 : 6200, time);
+      var dur = isSnare ? 0.09 : 0.04;
+      var gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, time);
+      gain.gain.linearRampToValueAtTime(volume, time + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.001, time + dur);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(bgmGain);
+      src.start(time);
+      src.stop(time + dur + 0.02);
     }
 
     function scheduleStep(step, time) {
       if (bgmMuted || !bgmPlaying || bgmPaused) return;
-      var stepDur = 60 / (BASE_BPM * currentTempoMult) / 2; // eighth note duration
+      var stepDur = 60 / (BASE_BPM * currentTempoMult) / 2;
+      notesScheduled++;
 
+      // 1. Lead melody
       var mel = MELODY_STEPS[step];
       if (mel > 0) {
-        playMarimba(time, midiToFreq(mel), stepDur * 1.45, 0.24, 0);
+        playLeadVoice(time, midiToFreq(mel), stepDur * 1.35, 0.34);
       }
 
+      // 2. Bassline
       var bass = BASS_STEPS[step];
       if (bass > 0) {
-        playMarimba(time, midiToFreq(bass), stepDur * 1.9, 0.22, -3);
+        playBassVoice(time, midiToFreq(bass), stepDur * 1.55, 0.34);
       }
 
-      // On pinch mode: add sparkling high urgent pulse + punchier beat
+      // 3. Chord stabs on offbeats (steps 2 and 6 of each bar)
+      var barIdx = Math.floor(step / 8);
+      var posInBar = step % 8;
+      if (posInBar === 2 || posInBar === 6) {
+        playChordVoice(time, BAR_CHORDS[barIdx], stepDur * 1.1, 0.08);
+      }
+
+      // 4. Drums (intensifies in pinch mode!)
+      if (posInBar === 0 || posInBar === 4 || (pinchMode && posInBar === 6)) {
+        playKick(time, pinchMode ? 0.34 : 0.26);
+      }
+      if (posInBar === 2 || posInBar === 6) {
+        playHat(time, true, pinchMode ? 0.16 : 0.11);
+      }
+      if (pinchMode || posInBar % 2 === 1) {
+        playHat(time, false, pinchMode ? 0.09 : 0.055);
+      }
+
+      // 5. Extra urgent high-octave sparkle during pinch mode!
       if (pinchMode) {
-        var acc = PINCH_ACCENT_STEPS[step];
-        if (acc > 0) {
-          playMarimba(time, midiToFreq(acc), stepDur * 0.75, 0.1, 4);
+        var hi = PINCH_HIGH_STEPS[step];
+        if (hi > 0) {
+          playLeadVoice(time, midiToFreq(hi), stepDur * 0.72, 0.16);
         }
-        playWoodTick(time, step % 2 === 0, true);
-      } else if (step % 2 === 0) {
-        playWoodTick(time, step % 4 === 0, false);
       }
     }
 
     function schedulerTick() {
       if (!ctx || !bgmPlaying || bgmPaused || ctx.state !== 'running') return;
-      var lookAhead = 0.14;
-      while (nextNoteTime < ctx.currentTime + lookAhead) {
+      var now = ctx.currentTime;
+      // Guard against stale nextNoteTime after resume/pause/lag
+      if (nextNoteTime < now - 0.15) {
+        nextNoteTime = now + 0.03;
+      }
+      var lookAhead = 0.16;
+      while (nextNoteTime < now + lookAhead) {
         scheduleStep(stepIndex, nextNoteTime);
         var stepDur = 60 / (BASE_BPM * currentTempoMult) / 2;
         nextNoteTime += stepDur;
@@ -276,8 +437,8 @@
     function startScheduler() {
       if (!ctx) return;
       if (schedulerTimer !== null) return;
-      nextNoteTime = ctx.currentTime + 0.04;
-      schedulerTimer = window.setInterval(schedulerTick, 35);
+      nextNoteTime = ctx.currentTime + 0.03;
+      schedulerTimer = window.setInterval(schedulerTick, 30);
     }
 
     function stopScheduler() {
@@ -291,11 +452,14 @@
       bgmPlaying = true;
       bgmPaused = false;
       stepIndex = 0;
-      if (unlocked && ctx) {
-        if (ctx.state === 'suspended') {
-          ctx.resume().catch(function () {});
-        }
+      var c = ensureContext();
+      if (!c) return;
+      if (c.state !== 'running') {
+        unlock();
+      } else {
+        nextNoteTime = c.currentTime + 0.03;
         startScheduler();
+        schedulerTick();
         updateWaveBedLevel();
       }
     }
@@ -311,8 +475,14 @@
       bgmPaused = Boolean(paused);
       if (bgmPaused) {
         stopScheduler();
-      } else if (bgmPlaying && unlocked && ctx) {
-        startScheduler();
+      } else if (bgmPlaying && ctx) {
+        if (ctx.state !== 'running') {
+          unlock();
+        } else {
+          nextNoteTime = ctx.currentTime + 0.03;
+          startScheduler();
+          schedulerTick();
+        }
       }
       updateWaveBedLevel();
     }
@@ -329,7 +499,7 @@
       bgmMuted = Boolean(muted);
       saveBool(STORAGE_KEY_BGM, bgmMuted);
       if (ctx && bgmGain) {
-        bgmGain.gain.setTargetAtTime(bgmMuted ? 0 : 0.42, ctx.currentTime, 0.04);
+        bgmGain.gain.setTargetAtTime(bgmMuted ? 0 : 0.78, ctx.currentTime, 0.03);
       }
       updateWaveBedLevel();
     }
@@ -338,8 +508,24 @@
       seMuted = Boolean(muted);
       saveBool(STORAGE_KEY_SE, seMuted);
       if (ctx && seGain) {
-        seGain.gain.setTargetAtTime(seMuted ? 0 : 0.62, ctx.currentTime, 0.02);
+        seGain.gain.setTargetAtTime(seMuted ? 0 : 0.85, ctx.currentTime, 0.02);
       }
+    }
+
+    function measureOutputLevel() {
+      if (!analyser || !analyserBuf) return { rms: 0, peak: 0 };
+      analyser.getFloatTimeDomainData(analyserBuf);
+      var sum = 0;
+      var peak = 0;
+      for (var i = 0; i < analyserBuf.length; i++) {
+        var v = Math.abs(analyserBuf[i]);
+        sum += v * v;
+        if (v > peak) peak = v;
+      }
+      return {
+        rms: Math.sqrt(sum / analyserBuf.length),
+        peak: peak
+      };
     }
 
     // ==================== Sound Effects ====================
@@ -360,8 +546,8 @@
         osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd), t + duration);
       }
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(vol || 0.25, t + 0.006);
-      g.gain.exponentialRampToValueAtTime(0.0008, t + duration);
+      g.gain.linearRampToValueAtTime(vol || 0.3, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.001, t + duration);
       osc.connect(g);
       g.connect(seGain);
       osc.start(t);
@@ -379,7 +565,7 @@
       filter.Q.value = 1.2;
       var g = ctx.createGain();
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(vol || 0.22, t + 0.008);
+      g.gain.linearRampToValueAtTime(vol || 0.28, t + 0.008);
       g.gain.exponentialRampToValueAtTime(0.001, t + duration);
       src.connect(filter);
       filter.connect(g);
@@ -388,70 +574,72 @@
       src.stop(t + duration + 0.02);
     }
 
+    function playUiClick() {
+      playTone(660, 880, 0.06, 'triangle', 0.22, 0);
+    }
+
     function playMove() {
-      playTone(540, 620, 0.032, 'triangle', 0.12, 0);
+      playTone(540, 620, 0.035, 'triangle', 0.16, 0);
     }
 
     function playSwap() {
-      playTone(390, 580, 0.055, 'sine', 0.18, 0);
-      playTone(520, 660, 0.045, 'triangle', 0.12, 0.025);
+      playTone(400, 600, 0.055, 'sine', 0.24, 0);
+      playTone(540, 700, 0.045, 'triangle', 0.18, 0.025);
     }
 
-    // Pop chime: raises 1 semitone per chain step (+ slight climb per stone index)
     function playPop(chain, stoneIndex) {
       var c = Math.max(1, chain || 1);
       var idx = Math.max(0, stoneIndex || 0);
       var semitoneOffset = (c - 1) + Math.min(idx, 6) * 0.5;
       var baseMidi = 72 + semitoneOffset;
       var freq = midiToFreq(baseMidi);
-      playTone(freq, freq * 1.18, 0.13, 'triangle', 0.26, 0);
-      playTone(freq * 2, freq * 2.04, 0.09, 'sine', 0.12, 0.01);
+      playTone(freq, freq * 1.18, 0.14, 'triangle', 0.34, 0);
+      playTone(freq * 2, freq * 2.04, 0.1, 'sine', 0.18, 0.01);
     }
 
     function playTideFlip() {
       var notes = [60, 64, 67, 72, 76, 79];
       for (var i = 0; i < notes.length; i++) {
-        playTone(midiToFreq(notes[i]), midiToFreq(notes[i] + 2), 0.18, 'sine', 0.2, i * 0.045);
+        playTone(midiToFreq(notes[i]), midiToFreq(notes[i] + 2), 0.18, 'sine', 0.26, i * 0.045);
       }
-      playNoiseBurst(0.32, 650, 0.18, 0);
+      playNoiseBurst(0.32, 650, 0.22, 0);
     }
 
     function playDamage() {
-      // Punchy impact thud + comic crunch
-      playTone(170, 52, 0.19, 'sawtooth', 0.28, 0);
-      playTone(280, 110, 0.12, 'square', 0.14, 0.02);
-      playNoiseBurst(0.16, 480, 0.25, 0);
+      playTone(180, 50, 0.21, 'sawtooth', 0.36, 0);
+      playTone(290, 110, 0.13, 'square', 0.2, 0.02);
+      playNoiseBurst(0.18, 520, 0.32, 0);
     }
 
     function playSwell() {
-      playTone(115, 68, 0.28, 'sine', 0.28, 0);
-      playNoiseBurst(0.28, 320, 0.2, 0.02);
+      playTone(120, 66, 0.28, 'sine', 0.34, 0);
+      playNoiseBurst(0.28, 340, 0.26, 0.02);
     }
 
     function playOffset() {
-      playTone(880, 1175, 0.1, 'triangle', 0.2, 0);
-      playTone(1318, 1568, 0.12, 'sine', 0.16, 0.045);
+      playTone(880, 1175, 0.11, 'triangle', 0.26, 0);
+      playTone(1318, 1568, 0.13, 'sine', 0.22, 0.045);
     }
 
     function playCountdown(isGo) {
       if (isGo) {
-        playTone(880, 1046, 0.2, 'triangle', 0.26, 0);
+        playTone(880, 1046, 0.22, 'triangle', 0.34, 0);
       } else {
-        playTone(523, 523, 0.09, 'triangle', 0.18, 0);
+        playTone(523, 523, 0.1, 'triangle', 0.24, 0);
       }
     }
 
     function playWin() {
       var fanfare = [72, 76, 79, 84];
       for (var i = 0; i < fanfare.length; i++) {
-        playTone(midiToFreq(fanfare[i]), midiToFreq(fanfare[i]), i === 3 ? 0.45 : 0.14, 'triangle', 0.26, i * 0.11);
+        playTone(midiToFreq(fanfare[i]), midiToFreq(fanfare[i]), i === 3 ? 0.45 : 0.15, 'triangle', 0.34, i * 0.11);
       }
     }
 
     function playLose() {
       var notes = [69, 67, 64, 60];
       for (var i = 0; i < notes.length; i++) {
-        playTone(midiToFreq(notes[i]), midiToFreq(notes[i] - 1), i === 3 ? 0.42 : 0.14, 'triangle', 0.22, i * 0.12);
+        playTone(midiToFreq(notes[i]), midiToFreq(notes[i] - 1), i === 3 ? 0.42 : 0.15, 'triangle', 0.3, i * 0.12);
       }
     }
 
@@ -468,6 +656,7 @@
       isPinch: function () { return pinchMode; },
       getTempoMultiplier: function () { return currentTempoMult; },
       getState: function () {
+        var lvl = measureOutputLevel();
         return {
           unlocked: unlocked,
           bgmPlaying: bgmPlaying,
@@ -476,9 +665,13 @@
           seMuted: seMuted,
           pinchMode: pinchMode,
           tempoMultiplier: currentTempoMult,
+          notesScheduled: notesScheduled,
+          signalRms: lvl.rms,
+          signalPeak: lvl.peak,
           contextState: ctx ? ctx.state : 'uninitialized'
         };
       },
+      playUiClick: playUiClick,
       playMove: playMove,
       playSwap: playSwap,
       playPop: playPop,

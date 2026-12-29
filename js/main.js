@@ -70,9 +70,12 @@
       var el = $('screen-' + screens[i]);
       if (el) el.hidden = (screens[i] !== name);
     }
-    if (name !== 'battle' && audio) {
+    if (name === 'title' && audio) {
       audio.setPinch(false);
       audio.stopBgm();
+      updateAudioButtons();
+    } else if (name === 'select' && audio) {
+      audio.setPinch(false);
       updateAudioButtons();
     }
     if (name === 'title') {
@@ -362,8 +365,20 @@
     updateHud();
   }
 
+  function syncAudioDiagnostics() {
+    if (!audio || !els.btnBgm) return;
+    var st = audio.getState();
+    els.btnBgm.setAttribute('data-audio-ctx', st.contextState);
+    els.btnBgm.setAttribute('data-audio-notes', String(st.notesScheduled));
+    els.btnBgm.setAttribute('data-audio-tempo', String(st.tempoMultiplier));
+    els.btnBgm.setAttribute('data-audio-peak', st.signalPeak.toFixed(3));
+  }
+
   function loop(nowMs) {
     state.animTimeSec = nowMs / 1000;
+    if (audio && state.screen !== 'title') {
+      syncAudioDiagnostics();
+    }
 
     if (state.screen === 'battle' && state.match && !state.paused) {
       if (state.lastFrameMs === 0) state.lastFrameMs = nowMs;
@@ -429,8 +444,10 @@
     els.resultBustP1 = $('result-bust-p1');
     els.resultBustP2 = $('result-bust-p2');
 
-    // Unlock Web Audio on first user interaction (browser autoplay compliance)
+    // Unlock Web Audio on all standard desktop + iOS Safari user gestures
     window.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
+    window.addEventListener('touchend', unlockAudioOnce, { passive: true });
+    window.addEventListener('click', unlockAudioOnce, { passive: true });
     window.addEventListener('keydown', unlockAudioOnce, { passive: true });
 
     inputCtrl = Input.createInputController({
@@ -475,10 +492,27 @@
     if (els.btnPauseBgm) els.btnPauseBgm.addEventListener('click', toggleBgm);
     if (els.btnPauseSe) els.btnPauseSe.addEventListener('click', toggleSe);
 
-    $('btn-to-select').addEventListener('click', function () { unlockAudioOnce(); showScreen('select'); });
-    $('btn-open-howto').addEventListener('click', function () { unlockAudioOnce(); setHowToOpen(true); });
-    $('btn-close-howto').addEventListener('click', function () { setHowToOpen(false); });
-    $('btn-back-title').addEventListener('click', function () { showScreen('title'); });
+    $('btn-to-select').addEventListener('click', function () {
+      unlockAudioOnce();
+      if (audio) {
+        audio.playUiClick();
+        audio.startBgm();
+      }
+      showScreen('select');
+    });
+    $('btn-open-howto').addEventListener('click', function () {
+      unlockAudioOnce();
+      if (audio) audio.playUiClick();
+      setHowToOpen(true);
+    });
+    $('btn-close-howto').addEventListener('click', function () {
+      if (audio) audio.playUiClick();
+      setHowToOpen(false);
+    });
+    $('btn-back-title').addEventListener('click', function () {
+      if (audio) audio.playUiClick();
+      showScreen('title');
+    });
 
     var oppBtns = document.querySelectorAll('[data-difficulty]');
     for (var i = 0; i < oppBtns.length; i++) {
