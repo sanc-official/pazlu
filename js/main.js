@@ -309,20 +309,26 @@
     Render.drawCharacterBust(els.resultBustP2, state.difficulty, playerWon ? 'lose' : 'win', state.animTimeSec);
   }
 
-  function renderBattleFrame() {
+  function renderBattleFrame(dtSec) {
     var m = state.match;
     if (!m) return;
     var b0 = m.boards[0];
     var b1 = m.boards[1];
     var isCompactCpu = window.innerWidth < 900;
+    var dtScale = dtSec ? (dtSec * CONFIG.FPS) : 1;
 
     Render.drawBoard(els.canvasP1, b0, {
       showCursor: true,
       compact: false,
       showSwipeHints: isCompactCpu,
-      touchFeedback: inputCtrl ? inputCtrl.getTouchFeedback() : null
+      touchFeedback: inputCtrl ? inputCtrl.getTouchFeedback() : null,
+      dtScale: dtScale
     });
-    Render.drawBoard(els.canvasP2, b1, { showCursor: !isCompactCpu, compact: isCompactCpu });
+    Render.drawBoard(els.canvasP2, b1, {
+      showCursor: !isCompactCpu,
+      compact: isCompactCpu,
+      dtScale: dtScale
+    });
     Render.drawBattleStage(els.stageCanvas, m, state.difficulty, state.animTimeSec);
 
     if (state.resultShown) {
@@ -397,7 +403,7 @@
         tickLogic();
         state.accumulator -= STEP_SEC;
       }
-      renderBattleFrame();
+      renderBattleFrame(dt);
     } else {
       state.lastFrameMs = 0;
       if (state.screen === 'title') {

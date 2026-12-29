@@ -14,10 +14,34 @@
   function getFx(canvas) {
     var fx = fxMap.get(canvas);
     if (!fx) {
-      fx = { particles: [], popups: [] };
+      fx = {
+        particles: [],
+        rings: [],
+        popAnims: [],
+        popups: [],
+        prevFalling: {},
+        landingBounce: {}
+      };
       fxMap.set(canvas, fx);
     }
     return fx;
+  }
+
+  function easeOutCubic(t) {
+    var u = 1 - Math.max(0, Math.min(1, t));
+    return 1 - u * u * u;
+  }
+
+  function easeOutQuad(t) {
+    var u = 1 - Math.max(0, Math.min(1, t));
+    return 1 - u * u;
+  }
+
+  function easeOutBack(t) {
+    var c1 = 1.70158;
+    var c3 = c1 + 1;
+    var x = Math.max(0, Math.min(1, t)) - 1;
+    return 1 + c3 * x * x * x + c1 * x * x;
   }
 
   function prefersReducedMotion() {
@@ -333,8 +357,22 @@
     }
 
     if (opts.flashing) {
+      // Smooth glossy diagonal sheen sweep across the gem during anticipation charge
+      if (opts.sheenProgress !== undefined && opts.sheenProgress >= 0 && opts.sheenProgress <= 1) {
+        ctx.save();
+        tracePoly(ctx, outer);
+        ctx.clip();
+        var sweepX = x + (opts.sheenProgress * 1.8 - 0.4) * size;
+        var sheenGrad = ctx.createLinearGradient(sweepX - size * 0.28, y, sweepX + size * 0.28, y + size);
+        sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+        sheenGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.72)');
+        sheenGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = sheenGrad;
+        ctx.fillRect(x, y, size, size);
+        ctx.restore();
+      }
       tracePoly(ctx, outer);
-      ctx.fillStyle = 'rgba(255, 255, 245, ' + (opts.flashAlpha !== undefined ? opts.flashAlpha : 0.52) + ')';
+      ctx.fillStyle = 'rgba(255, 255, 245, ' + (opts.flashAlpha !== undefined ? opts.flashAlpha : 0.42) + ')';
       ctx.fill();
     }
 
@@ -368,7 +406,7 @@
     ctx.restore();
   }
 
-  // Called from main.js on every logic tick so zero particle/popup events are skipped
+  // Called from main.js on every logic tick so zero pop/shatter events are skipped
   function ingestBoardEvents(canvas, board) {
     if (!canvas || !board) return;
     var m = canvas._boardMetrics;
@@ -377,42 +415,141 @@
     var fx = getFx(canvas);
     var events = board.lastEvents || [];
 
+    // Track falling -> landed transitions for smooth soft landing squash-and-stretch
+    if (!reduced) {
+      var nextFalling = {};
+      for (var r = 0; r < ROWS; r++) {
+        for (var c = 0; c < COLS; c++) {
+          var cell = board.grid[r][c];
+          var key = r + ',' + c;
+          if (cell && cell.state === 'falling') {
+            nextFalling[key] = true;
+          } else if (cell && cell.state === 'idle') {
+            var aboveKey = (r - board.gravity) + ',' + c;
+            if (fx.prevFalling[key] || fx.prevFalling[aboveKey]) {
+              fx.landingBounce[key] = 9;
+            }
+          }
+        }
+      }
+      fx.prevFalling = nextFalling;
+    }
+
     for (var i = 0; i < events.length; i++) {
       var ev = events[i];
-      if (!reduced && ev.type === 'pop') {
+      if (ev.type === 'pop') {
         var g = GLASS[ev.typeId] || GLASS[0];
         var px = m.originX + (ev.c + 0.5) * m.cellSize;
         var py = m.originY + (ev.r + 0.5) * m.cellSize - (m.risePx || 0);
-        for (var p = 0; p < 7; p++) {
-          var ang = (p / 7) * Math.PI * 2 + (ev.index * 0.6);
-          var spd = (1.4 + (p % 3) * 0.9) * (m.cellSize / 36);
-          fx.particles.push({
-            x: px,
-            y: py,
-            vx: Math.cos(ang) * spd,
-            vy: Math.sin(ang) * spd - 1.2,
-            size: Math.max(2.5, m.cellSize * (0.12 + (p % 2) * 0.05)),
-            color: p % 2 === 0 ? g.light : g.color,
-            life: 22,
-            maxLife: 22,
-            rot: ang
-          });
+        var chainBoost = 1 + Math.min(4, Math.max(0, (ev.chain || 1) - 1)) * 0.14;
+
+        // 1. Smooth stone swell-and-fade burst (eliminates abrupt 1-frame disappearance!)
+        fx.popAnims.push({
+          x: px,
+          y: py,
+          size: m.cellSize,
+          typeIdx: ev.typeId || 0,
+          color: g.color,
+          light: g.light,
+          glow: g.glow,
+          age: 0,
+          duration: reduced ? 10 : 12,
+          chainBoost: chainBoost
+        });
+
+        // 2. Smooth expanding luminous shockwave ring + star flash
+        fx.rings.push({
+          x: px,
+          y: py,
+          startR: m.cellSize * 0.22,
+          endR: m.cellSize * 1.18 * chainBoost,
+          color: ev.chain >= 2 ? '#FFE993' : g.light,
+          glowColor: g.glow,
+          age: 0,
+          duration: reduced ? 12 : 18,
+          showStar: !reduced
+        });
+
+        // 3. Multi-layered faceted crystal shards + luminous sparkling motes
+        if (!reduced && fx.particles.length < 220) {
+          var shardCount = ev.chain >= 2 ? 12 : 10;
+          var seedAngle = (ev.r * 1.37 + ev.c * 2.13 + ev.index * 0.91);
+          for (var p = 0; p < shardCount; p++) {
+            var ang = seedAngle + (p / shardCount) * Math.PI * 2 + ((p % 3) - 1) * 0.16;
+            var spd = (2.1 + (p % 4) * 0.85) * (m.cellSize / 38) * chainBoost;
+            fx.particles.push({
+              kind: 'shard',
+              x: px + Math.cos(ang) * m.cellSize * 0.14,
+              y: py + Math.sin(ang) * m.cellSize * 0.14,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd - (0.85 + (p % 3) * 0.35),
+              drag: 0.92,
+              gravity: 0.11,
+              size: Math.max(2.6, m.cellSize * (0.14 + (p % 3) * 0.045)),
+              aspect: 0.45 + (p % 3) * 0.2,
+              color: p % 3 === 0 ? g.light : (p % 3 === 1 ? g.color : g.glow),
+              rim: g.glow,
+              age: 0,
+              duration: 20 + (p % 5) * 3,
+              rot: ang,
+              vrot: ((p % 2 === 0 ? 1 : -1) * (0.12 + (p % 4) * 0.055))
+            });
+          }
+
+          // Floating sparkling crystal dust motes (additive glow!)
+          var moteCount = ev.chain >= 2 ? 8 : 6;
+          for (var d = 0; d < moteCount; d++) {
+            var mang = seedAngle * 1.7 + (d / moteCount) * Math.PI * 2;
+            var mspd = (0.7 + (d % 3) * 0.55) * (m.cellSize / 38);
+            fx.particles.push({
+              kind: 'sparkle',
+              x: px + Math.cos(mang) * m.cellSize * 0.24,
+              y: py + Math.sin(mang) * m.cellSize * 0.24,
+              vx: Math.cos(mang) * mspd,
+              vy: Math.sin(mang) * mspd - 0.55,
+              drag: 0.95,
+              gravity: -0.015,
+              size: Math.max(2.2, m.cellSize * (0.1 + (d % 2) * 0.05)),
+              color: d % 2 === 0 ? '#FFFFFF' : (ev.chain >= 2 ? '#FFE37A' : g.light),
+              age: 0,
+              duration: 22 + (d % 4) * 4,
+              phase: d * 1.1
+            });
+          }
         }
       } else if (!reduced && ev.type === 'seaweedUnwrap') {
         var sx = m.originX + (ev.c + 0.5) * m.cellSize;
         var sy = m.originY + (ev.r + 0.5) * m.cellSize - (m.risePx || 0);
-        for (var k = 0; k < 5; k++) {
-          var a2 = (k / 5) * Math.PI * 2;
+        fx.rings.push({
+          x: sx,
+          y: sy,
+          startR: m.cellSize * 0.2,
+          endR: m.cellSize * 0.95,
+          color: '#7CE89D',
+          glowColor: '#C4FFD6',
+          age: 0,
+          duration: 15,
+          showStar: false
+        });
+        for (var k = 0; k < 8; k++) {
+          var a2 = (k / 8) * Math.PI * 2 + 0.2;
+          var spd2 = (1.6 + (k % 3) * 0.65) * (m.cellSize / 38);
           fx.particles.push({
+            kind: 'shard',
             x: sx,
             y: sy,
-            vx: Math.cos(a2) * 1.6,
-            vy: Math.sin(a2) * 1.4 - 0.8,
-            size: Math.max(2.5, m.cellSize * 0.11),
-            color: '#58C479',
-            life: 18,
-            maxLife: 18,
-            rot: a2
+            vx: Math.cos(a2) * spd2,
+            vy: Math.sin(a2) * spd2 - 0.8,
+            drag: 0.91,
+            gravity: 0.1,
+            size: Math.max(2.6, m.cellSize * 0.13),
+            aspect: 0.35,
+            color: k % 2 === 0 ? '#58C479' : '#256940',
+            rim: '#B7FFD0',
+            age: 0,
+            duration: 20 + (k % 3) * 3,
+            rot: a2,
+            vrot: (k % 2 === 0 ? 0.18 : -0.18)
           });
         }
       } else if (ev.type === 'match' && (ev.chain >= 2 || ev.count >= 4)) {
@@ -447,24 +584,54 @@
     }
   }
 
-  function stepFx(fx) {
+  function stepFx(fx, dtScale) {
+    var ds = (dtScale > 0 && dtScale < 2.5) ? dtScale : 1;
+
+    // Decay soft landing bounces smoothly across any refresh rate (60Hz / 120Hz)
+    for (var bKey in fx.landingBounce) {
+      if (Object.prototype.hasOwnProperty.call(fx.landingBounce, bKey)) {
+        fx.landingBounce[bKey] -= ds;
+        if (fx.landingBounce[bKey] <= 0) {
+          delete fx.landingBounce[bKey];
+        }
+      }
+    }
+
+    var nextAnims = [];
+    for (var ai = 0; ai < fx.popAnims.length; ai++) {
+      var pa = fx.popAnims[ai];
+      pa.age += ds;
+      if (pa.age < pa.duration) nextAnims.push(pa);
+    }
+    fx.popAnims = nextAnims;
+
+    var nextRings = [];
+    for (var ri = 0; ri < fx.rings.length; ri++) {
+      var rg = fx.rings[ri];
+      rg.age += ds;
+      if (rg.age < rg.duration) nextRings.push(rg);
+    }
+    fx.rings = nextRings;
+
     var nextP = [];
     for (var pi = 0; pi < fx.particles.length; pi++) {
       var pt = fx.particles[pi];
-      pt.x += pt.vx;
-      pt.y += pt.vy;
-      pt.vy += 0.16;
-      pt.rot += 0.15;
-      pt.life--;
-      if (pt.life > 0) nextP.push(pt);
+      pt.x += pt.vx * ds;
+      pt.y += pt.vy * ds;
+      var dragPow = Math.pow(pt.drag, ds);
+      pt.vx *= dragPow;
+      pt.vy = pt.vy * dragPow + pt.gravity * ds;
+      if (pt.vrot) pt.rot += pt.vrot * ds;
+      pt.age += ds;
+      if (pt.age < pt.duration) nextP.push(pt);
     }
     fx.particles = nextP;
 
     var nextPop = [];
     for (var qi = 0; qi < fx.popups.length; qi++) {
       var pop = fx.popups[qi];
-      pop.y -= 0.45;
-      pop.life--;
+      pop.y -= 0.45 * ds;
+      pop.life -= ds;
       if (pop.life > 0) nextPop.push(pop);
     }
     fx.popups = nextPop;
@@ -592,31 +759,100 @@
       ? board.riseProgress * cellSize
       : 0;
 
+    var fx = getFx(canvas);
+
     for (var r = 0; r < ROWS; r++) {
       for (var c = 0; c < COLS; c++) {
         var cell = board.grid[r][c];
-        if (!cell) continue;
+        if (!cell || cell.popped) continue;
 
         var px = originX + shakeX + c * cellSize;
         var py = originY + r * cellSize - risePx;
+        var scaleX = 1;
+        var scaleY = 1;
 
+        // Smooth cubic-eased swap motion with subtle lift arc
         if (cell.state === 'swapping' && cell.swapDir !== 0) {
-          var progress = 1 - (cell.timer / CONFIG.SWAP_TICKS);
-          px += cell.swapDir * progress * cellSize;
+          var rawP = 1 - (cell.timer / CONFIG.SWAP_TICKS);
+          var easedP = easeOutCubic(rawP);
+          px += cell.swapDir * easedP * cellSize;
+          if (!reduced) {
+            var arc = Math.sin(rawP * Math.PI);
+            py -= arc * cellSize * 0.05;
+            scaleX = 1 + arc * 0.04;
+            scaleY = 1 + arc * 0.04;
+          }
+        }
+
+        // Soft landing squash-and-stretch right after falling settles
+        var bRem = fx.landingBounce[r + ',' + c];
+        if (!reduced && bRem && cell.state === 'idle') {
+          var bp = 1 - (bRem / 9);
+          var damp = Math.sin(bp * Math.PI) * (1 - bp);
+          scaleX *= 1 + damp * 0.14;
+          scaleY *= 1 - damp * 0.13;
+          py += damp * cellSize * 0.06;
         }
 
         var flashing = cell.state === 'matching' || cell.state === 'clearing';
-        var flashAlpha = 0.5;
+        var flashAlpha = 0.42;
+        var sheenProgress;
+
         if (cell.state === 'matching') {
-          flashAlpha = 0.25 + 0.5 * Math.abs(Math.sin(cell.timer * 0.5));
+          var mProg = 1 - (cell.timer / CONFIG.FLASH_TICKS); // 0 -> 1 over 36 ticks
+          if (mProg < 0.25) {
+            // Smooth initial lock-in pulse
+            var ip = mProg / 0.25;
+            var popS = 1 + Math.sin(ip * Math.PI) * (reduced ? 0.02 : 0.09);
+            scaleX *= popS;
+            scaleY *= popS;
+            flashAlpha = 0.62 * (1 - ip * 0.55);
+          } else if (mProg < 0.72) {
+            // Smooth luminous diagonal sheen sweep
+            sheenProgress = (mProg - 0.25) / 0.47;
+            flashAlpha = 0.18 + 0.18 * Math.sin(mProg * Math.PI * 4);
+          } else {
+            // Final charge swell & subtle buzz right before popping!
+            var cp = (mProg - 0.72) / 0.28;
+            var swell = 1 + easeOutQuad(cp) * (reduced ? 0.03 : 0.12);
+            scaleX *= swell;
+            scaleY *= swell;
+            if (!reduced) {
+              px += Math.sin(cell.timer * 2.5) * 0.9;
+            }
+            flashAlpha = 0.25 + cp * 0.48;
+          }
+        } else if (cell.state === 'clearing') {
+          // Unpopped stones waiting their sequential turn stay charged & glowing smoothly
+          var waitS = reduced ? 1.03 : (1.1 + Math.sin(board.elapsedTicks * 0.8) * 0.025);
+          scaleX *= waitS;
+          scaleY *= waitS;
+          flashAlpha = 0.55;
         }
 
-        drawGlassPiece(ctx, px, py, cellSize, cell.type, {
-          seaweed: cell.seaweed,
-          flashing: flashing,
-          flashAlpha: flashAlpha,
-          popped: cell.popped
-        });
+        if (scaleX !== 1 || scaleY !== 1) {
+          var scx = px + cellSize * 0.5;
+          var scy = py + cellSize * 0.5;
+          ctx.save();
+          ctx.translate(scx, scy);
+          ctx.scale(scaleX, scaleY);
+          drawGlassPiece(ctx, -cellSize * 0.5, -cellSize * 0.5, cellSize, cell.type, {
+            seaweed: cell.seaweed,
+            flashing: flashing,
+            flashAlpha: flashAlpha,
+            sheenProgress: sheenProgress,
+            popped: false
+          });
+          ctx.restore();
+        } else {
+          drawGlassPiece(ctx, px, py, cellSize, cell.type, {
+            seaweed: cell.seaweed,
+            flashing: flashing,
+            flashAlpha: flashAlpha,
+            sheenProgress: sheenProgress,
+            popped: false
+          });
+        }
       }
     }
 
@@ -672,23 +908,135 @@
       ctx.fillText('↑潮返し ' + tideSec + 's', originX + shakeX + 8, originY + boardH - (isCompact ? 10 : 15));
     }
 
-    var fx = getFx(canvas);
-    stepFx(fx);
+    stepFx(fx, options.dtScale);
+
+    // 1. Render smooth swelling & fading gem bursts (so popped stones expand & dissolve gracefully)
+    for (var paI = 0; paI < fx.popAnims.length; paI++) {
+      var pa = fx.popAnims[paI];
+      var tPa = pa.age / pa.duration;
+      var easedPa = easeOutCubic(tPa);
+      var paScale = reduced
+        ? (1 + 0.08 * easedPa)
+        : (1.08 + 0.34 * easeOutBack(Math.min(1, tPa * 1.35)) * pa.chainBoost);
+      var paAlpha = Math.max(0, 1 - easeOutQuad(tPa));
+
+      ctx.save();
+      ctx.translate(pa.x + shakeX, pa.y);
+      ctx.scale(paScale, paScale);
+      ctx.globalAlpha = paAlpha;
+      drawGlassPiece(ctx, -pa.size * 0.5, -pa.size * 0.5, pa.size, pa.typeIdx, {
+        flashing: true,
+        flashAlpha: 0.45 + 0.55 * easedPa,
+        popped: false
+      });
+      ctx.restore();
+    }
+
+    // 2. Render luminous expanding shockwave rings & crisp 4-point star flares
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (var rgI = 0; rgI < fx.rings.length; rgI++) {
+      var rg = fx.rings[rgI];
+      var tRg = rg.age / rg.duration;
+      var eRg = easeOutCubic(tRg);
+      var rad = rg.startR + (rg.endR - rg.startR) * eRg;
+      var rAlpha = Math.max(0, (1 - tRg) * (1 - tRg));
+
+      // Soft inner burst glow
+      if (tRg < 0.55) {
+        var glowA = (1 - tRg / 0.55) * 0.55;
+        var radGrad = ctx.createRadialGradient(rg.x + shakeX, rg.y, 0, rg.x + shakeX, rg.y, rad * 0.9);
+        radGrad.addColorStop(0, 'rgba(255, 255, 255, ' + glowA.toFixed(2) + ')');
+        radGrad.addColorStop(0.45, rg.glowColor);
+        radGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.save();
+        ctx.globalAlpha = glowA;
+        ctx.fillStyle = radGrad;
+        ctx.beginPath();
+        ctx.arc(rg.x + shakeX, rg.y, rad * 0.9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Smooth thinning shockwave ring
+      ctx.strokeStyle = rg.color;
+      ctx.globalAlpha = rAlpha * 0.88;
+      ctx.lineWidth = Math.max(0.8, (1 - eRg) * 4.2);
+      ctx.beginPath();
+      ctx.arc(rg.x + shakeX, rg.y, rad, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // 4-point crisp star burst flare on early pop frames
+      if (rg.showStar && tRg < 0.65) {
+        var stP = tRg / 0.65;
+        var stLen = rg.endR * (0.35 + Math.sin(stP * Math.PI) * 0.65);
+        var stThick = Math.max(1.2, (1 - stP) * 4.2);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.globalAlpha = (1 - stP) * 0.9;
+        ctx.beginPath();
+        ctx.moveTo(rg.x + shakeX, rg.y - stLen);
+        ctx.lineTo(rg.x + shakeX + stThick, rg.y - stThick);
+        ctx.lineTo(rg.x + shakeX + stLen, rg.y);
+        ctx.lineTo(rg.x + shakeX + stThick, rg.y + stThick);
+        ctx.lineTo(rg.x + shakeX, rg.y + stLen);
+        ctx.lineTo(rg.x + shakeX - stThick, rg.y + stThick);
+        ctx.lineTo(rg.x + shakeX - stLen, rg.y);
+        ctx.lineTo(rg.x + shakeX - stThick, rg.y - stThick);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    // 3. Render faceted crystal shards & additive twinkling sparkle dust
     for (var fi = 0; fi < fx.particles.length; fi++) {
       var pt = fx.particles[fi];
-      ctx.save();
-      ctx.globalAlpha = pt.life / pt.maxLife;
-      ctx.translate(pt.x, pt.y);
-      ctx.rotate(pt.rot);
-      ctx.fillStyle = pt.color;
-      ctx.beginPath();
-      ctx.moveTo(0, -pt.size);
-      ctx.lineTo(pt.size * 0.65, 0);
-      ctx.lineTo(0, pt.size);
-      ctx.lineTo(-pt.size * 0.65, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
+      var tPt = pt.age / pt.duration;
+      var fade = Math.max(0, 1 - tPt * tPt);
+
+      if (pt.kind === 'sparkle') {
+        var twinkle = 0.55 + 0.45 * Math.sin(pt.age * 0.75 + pt.phase);
+        var spSize = pt.size * (1 - tPt * 0.55) * twinkle;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = fade * 0.95;
+        ctx.translate(pt.x + shakeX, pt.y);
+        ctx.fillStyle = pt.color;
+        ctx.beginPath();
+        ctx.moveTo(0, -spSize * 1.45);
+        ctx.lineTo(spSize * 0.35, -spSize * 0.35);
+        ctx.lineTo(spSize * 1.45, 0);
+        ctx.lineTo(spSize * 0.35, spSize * 0.35);
+        ctx.lineTo(0, spSize * 1.45);
+        ctx.lineTo(-spSize * 0.35, spSize * 0.35);
+        ctx.lineTo(-spSize * 1.45, 0);
+        ctx.lineTo(-spSize * 0.35, -spSize * 0.35);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      } else {
+        // Faceted angular crystal shard with bright rim highlight
+        var shScale = Math.max(0.15, 1 - easeOutQuad(tPt) * 0.72);
+        var s = pt.size * shScale;
+        var wS = s * (pt.aspect || 0.65);
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.translate(pt.x + shakeX, pt.y);
+        ctx.rotate(pt.rot);
+        ctx.fillStyle = pt.color;
+        ctx.beginPath();
+        ctx.moveTo(0, -s);
+        ctx.lineTo(wS, -s * 0.15);
+        ctx.lineTo(wS * 0.45, s);
+        ctx.lineTo(-wS * 0.85, s * 0.35);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = pt.rim || 'rgba(255, 255, 255, 0.8)';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     if (showCursor && !board.lost) {
