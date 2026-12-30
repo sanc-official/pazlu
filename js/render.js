@@ -759,7 +759,7 @@
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    var borderPad = isCompact ? 4 : 7;
+    var borderPad = isCompact ? 3 : (cssW < 340 ? 4 : 6);
     var innerW = cssW - borderPad * 2;
     var innerH = cssH - borderPad * 2;
     var cellSize = Math.min(innerW / COLS, innerH / (ROWS + 1));
@@ -1233,15 +1233,17 @@
       var curW = cellSize * 2;
       var curH = cellSize;
 
-      // Subtle touch halo when user is actively sliding a stone with their finger
+      // Subtle touch halo + column guide when user is actively sliding a stone with their finger
       var tf = options.touchFeedback;
       if (tf) {
         var tx = originX + shakeX + (tf.col + 0.5) * cellSize;
         var ty = originY + (tf.row + 0.5) * cellSize - risePx;
         ctx.save();
-        ctx.fillStyle = 'rgba(255, 245, 194, 0.24)';
+        ctx.fillStyle = 'rgba(255, 245, 194, 0.08)';
+        ctx.fillRect(originX + shakeX + tf.col * cellSize, originY, cellSize, boardH);
+        ctx.fillStyle = 'rgba(255, 245, 194, 0.26)';
         ctx.beginPath();
-        ctx.arc(tx, ty, cellSize * 0.62, 0, Math.PI * 2);
+        ctx.arc(tx, ty, cellSize * 0.64, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
@@ -1312,6 +1314,15 @@
     }
 
     ctx.restore();
+
+    if (board.incomingAttack > 0 && !isCompact && !board.lost) {
+      var warnPulse = reduced ? 0.6 : (0.45 + 0.45 * Math.abs(Math.sin((fx.glintClock || 0) * 0.22)));
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 107, 90, ' + warnPulse.toFixed(2) + ')';
+      ctx.lineWidth = 3.5;
+      ctx.strokeRect(originX + shakeX - 1.5, originY - 1.5, boardW + 3, boardH + 3);
+      ctx.restore();
+    }
 
     if (board.dangerTimer > 0 && !board.lost) {
       var remain = Math.max(0, (CONFIG.DANGER_GRACE_TICKS - board.dangerTimer) / CONFIG.FPS);
@@ -1577,1004 +1588,1257 @@
     }
   }
 
-  // ---- Protagonist: Adorable 2-Head-Tall Chibi Panda (パンダ職人ナギ) ----
-  function drawChibiPandaBody(ctx, u, state, armRaise, t, reduced) {
-    var dark = '#222730';
-    var white = '#FFFDF7';
-    var shade = '#E7E4DC';
+  // =========================================================================
+  // Shared High-Craft Chibi Eye, Mouth & Shading Helpers (Arcade Toon Quality)
+  // =========================================================================
+  function drawGemChibiEyes(ctx, lx, rx, ey, u, state, opts) {
+    opts = opts || {};
+    var irisTop = opts.irisTop || '#243B55';
+    var irisBot = opts.irisBot || '#6FD3CE';
+    var outline = opts.outline || '#1C222B';
+    var onDark = Boolean(opts.onDark);
+    var style = opts.style || 'round'; // 'round' | 'droopy' | 'fierce' | 'gentle' | 'lash' | 'sharp'
+    var browColor = opts.browColor || outline;
+    var eyeR = (opts.radius || 3.3) * u;
 
-    // Stubby little panda feet
-    ctx.fillStyle = dark;
-    ctx.beginPath();
-    ctx.ellipse(-7 * u, -3.5 * u, 6.2 * u, 4.2 * u, -0.15, 0, Math.PI * 2);
-    ctx.ellipse(7 * u, -3.5 * u, 6.2 * u, 4.2 * u, 0.15, 0, Math.PI * 2);
-    ctx.fill();
-    // Tiny pink paw pads when jumping/damaged
-    if (state === 'damage' || state === 'win') {
-      ctx.fillStyle = '#F7A1AC';
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (state === 'damage') {
+      ctx.strokeStyle = onDark ? '#FFFFFF' : outline;
+      ctx.lineWidth = Math.max(1.5, 2.2 * u);
       ctx.beginPath();
-      ctx.arc(8 * u, -3 * u, 2.1 * u, 0, Math.PI * 2);
+      ctx.moveTo(lx - 2.8 * u, ey - 2.4 * u);
+      ctx.lineTo(lx + 2.4 * u, ey);
+      ctx.lineTo(lx - 2.8 * u, ey + 2.4 * u);
+      ctx.moveTo(rx + 2.8 * u, ey - 2.4 * u);
+      ctx.lineTo(rx - 2.4 * u, ey);
+      ctx.lineTo(rx + 2.8 * u, ey + 2.4 * u);
+      ctx.stroke();
+      // Cute glistening tear drops at outer corners
+      ctx.fillStyle = '#8CF4FF';
+      ctx.beginPath();
+      ctx.arc(lx - 3.6 * u, ey + 2.1 * u, 1.5 * u, 0, Math.PI * 2);
+      ctx.arc(rx + 3.6 * u, ey + 2.1 * u, 1.5 * u, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    if (state === 'win') {
+      ctx.strokeStyle = onDark ? '#FFFFFF' : outline;
+      ctx.lineWidth = Math.max(1.6, 2.3 * u);
+      ctx.beginPath();
+      ctx.arc(lx, ey + 1.2 * u, eyeR * 0.92, Math.PI * 1.08, Math.PI * 1.92);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(rx, ey + 1.2 * u, eyeR * 0.92, Math.PI * 1.08, Math.PI * 1.92);
+      ctx.stroke();
+      if (style === 'lash') {
+        ctx.lineWidth = Math.max(1.1, 1.5 * u);
+        ctx.beginPath();
+        ctx.moveTo(lx - 3.2 * u, ey - 0.6 * u);
+        ctx.lineTo(lx - 4.6 * u, ey - 1.8 * u);
+        ctx.moveTo(rx + 3.2 * u, ey - 0.6 * u);
+        ctx.lineTo(rx + 4.6 * u, ey - 1.8 * u);
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (state === 'lose') {
+      // Spiral dizzy eyes
+      ctx.strokeStyle = onDark ? '#FFFFFF' : outline;
+      ctx.lineWidth = Math.max(1.2, 1.6 * u);
+      var xs = [lx, rx];
+      for (var si = 0; si < 2; si++) {
+        ctx.beginPath();
+        for (var a = 0; a < 18; a++) {
+          var th = a * 0.55;
+          var rr = (a / 17) * eyeR * 0.95;
+          var px = xs[si] + Math.cos(th) * rr;
+          var py = ey + Math.sin(th) * rr;
+          if (a === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (state === 'pinch') {
+      var pxs = [lx, rx];
+      for (var pi = 0; pi < 2; pi++) {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.ellipse(pxs[pi], ey, eyeR * 1.08, eyeR * 1.18, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = outline;
+        ctx.lineWidth = Math.max(1.1, 1.5 * u);
+        ctx.stroke();
+        ctx.fillStyle = irisTop;
+        ctx.beginPath();
+        ctx.arc(pxs[pi] + 0.5 * u, ey, eyeR * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(pxs[pi] - 0.5 * u, ey - 0.8 * u, eyeR * 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // Standard / Attack: Rich vertical-gradient gemstone iris + dual glossy catchlights!
+    var centers = [lx, rx];
+    for (var ei = 0; ei < 2; ei++) {
+      var ex = centers[ei];
+      var isRight = ei === 1;
+      var rxEye = eyeR * (style === 'sharp' ? 1.05 : 0.95);
+      var ryEye = eyeR * (style === 'sharp' ? 0.82 : (style === 'lash' ? 1.15 : 1.08));
+
+      // Sclera base
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, rxEye + 0.7 * u, ryEye + 0.6 * u, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Jewel-gradient iris
+      var iGrad = ctx.createLinearGradient(ex, ey - ryEye, ex, ey + ryEye);
+      iGrad.addColorStop(0, irisTop);
+      iGrad.addColorStop(0.58, irisTop);
+      iGrad.addColorStop(1, irisBot);
+      ctx.fillStyle = iGrad;
+      ctx.beginPath();
+      ctx.ellipse(ex + 0.35 * u, ey + 0.1 * u, rxEye * 0.88, ryEye * 0.92, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Deep pupil core
+      ctx.fillStyle = '#111622';
+      ctx.beginPath();
+      ctx.ellipse(ex + 0.45 * u, ey + 0.05 * u, rxEye * 0.44, ryEye * 0.48, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Lower translucent color crescent reflection
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+      ctx.beginPath();
+      ctx.ellipse(ex + 0.35 * u, ey + ryEye * 0.48, rxEye * 0.45, ryEye * 0.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Big crisp upper-left glossy catchlight + tiny lower-right sparkle
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(ex - rxEye * 0.28, ey - ryEye * 0.32, Math.max(0.9, eyeR * 0.34), 0, Math.PI * 2);
+      ctx.arc(ex + rxEye * 0.34, ey + ryEye * 0.32, Math.max(0.55, eyeR * 0.16), 0, Math.PI * 2);
+      ctx.fill();
+
+      // Upper eyelid contour / lashes
+      ctx.strokeStyle = onDark ? 'rgba(255,255,255,0.22)' : outline;
+      ctx.lineWidth = Math.max(1.3, 1.9 * u);
+      ctx.beginPath();
+      if (style === 'sharp' || state === 'attack') {
+        var slant = isRight ? -1 : 1;
+        ctx.moveTo(ex - rxEye * 1.15, ey - ryEye * (0.85 + slant * 0.22));
+        ctx.lineTo(ex + rxEye * 1.15, ey - ryEye * (0.85 - slant * 0.22));
+      } else if (style === 'droopy') {
+        ctx.arc(ex, ey + 0.4 * u, rxEye * 1.05, Math.PI * 1.12, Math.PI * 1.88);
+      } else {
+        ctx.arc(ex, ey, rxEye * 1.06, Math.PI * 1.05, Math.PI * 1.95);
+      }
+      ctx.stroke();
+
+      // Cute outer eyelashes for Lulu
+      if (style === 'lash') {
+        ctx.strokeStyle = outline;
+        ctx.lineWidth = Math.max(1.1, 1.5 * u);
+        var lDir = isRight ? 1 : -1;
+        ctx.beginPath();
+        ctx.moveTo(ex + lDir * rxEye * 0.95, ey - ryEye * 0.45);
+        ctx.lineTo(ex + lDir * (rxEye + 2.1 * u), ey - ryEye * 0.85);
+        ctx.moveTo(ex + lDir * rxEye * 1.02, ey - ryEye * 0.05);
+        ctx.lineTo(ex + lDir * (rxEye + 1.8 * u), ey - ryEye * 0.25);
+        ctx.stroke();
+      }
+    }
+
+    // Determined eyebrows on attack or fierce/gentle characters
+    if (state === 'attack' || style === 'fierce' || style === 'sharp') {
+      ctx.strokeStyle = browColor;
+      ctx.lineWidth = Math.max(1.5, 2.3 * u);
+      var browY = ey - eyeR * 1.65;
+      ctx.beginPath();
+      ctx.moveTo(lx - 3.6 * u, browY - 1.2 * u);
+      ctx.lineTo(lx + 2.8 * u, browY + 0.9 * u);
+      ctx.moveTo(rx + 3.6 * u, browY - 1.2 * u);
+      ctx.lineTo(rx - 2.8 * u, browY + 0.9 * u);
+      ctx.stroke();
+    } else if (style === 'gentle' && opts.whiteBrows) {
+      ctx.strokeStyle = '#F5F3EC';
+      ctx.lineWidth = Math.max(2.2, 3.2 * u);
+      ctx.beginPath();
+      ctx.moveTo(lx - 3.8 * u, ey - eyeR * 1.35);
+      ctx.quadraticCurveTo(lx, ey - eyeR * 1.85, lx + 3.2 * u, ey - eyeR * 1.35);
+      ctx.moveTo(rx - 3.2 * u, ey - eyeR * 1.35);
+      ctx.quadraticCurveTo(rx, ey - eyeR * 1.85, rx + 3.8 * u, ey - eyeR * 1.35);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  function drawChibiCheeks(ctx, lx, rx, cy, u, color, intensity) {
+    ctx.save();
+    ctx.fillStyle = color || 'rgba(255, 128, 148, 0.56)';
+    ctx.globalAlpha = intensity !== undefined ? intensity : 1;
+    ctx.beginPath();
+    ctx.ellipse(lx, cy, 3.7 * u, 2.1 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(rx, cy, 3.7 * u, 2.1 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Tiny specular blush highlights
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.beginPath();
+    ctx.arc(lx - 1 * u, cy - 0.5 * u, 0.85 * u, 0, Math.PI * 2);
+    ctx.arc(rx - 1 * u, cy - 0.5 * u, 0.85 * u, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawChibiMouth(ctx, cx, my, u, state, outline, style) {
+    ctx.save();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.7 * u);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (state === 'damage') {
+      ctx.beginPath();
+      ctx.moveTo(cx - 3.8 * u, my + 0.8 * u);
+      ctx.quadraticCurveTo(cx - 1.3 * u, my - 2.0 * u, cx, my + 0.8 * u);
+      ctx.quadraticCurveTo(cx + 1.6 * u, my + 2.8 * u, cx + 3.8 * u, my + 0.2 * u);
+      ctx.stroke();
+    } else if (state === 'attack') {
+      ctx.fillStyle = '#D94B57';
+      ctx.beginPath();
+      ctx.ellipse(cx, my + 0.8 * u, 3.5 * u, 3.1 * u, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FFA8B2';
+      ctx.beginPath();
+      ctx.ellipse(cx, my + 2.2 * u, 2.0 * u, 1.1 * u, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (state === 'win') {
+      ctx.fillStyle = '#F26878';
+      ctx.beginPath();
+      ctx.arc(cx, my - 0.8 * u, 4.4 * u, 0.06 * Math.PI, 0.94 * Math.PI);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FFB5BE';
+      ctx.beginPath();
+      ctx.ellipse(cx, my + 2.0 * u, 2.3 * u, 1.1 * u, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (state === 'pinch') {
+      ctx.fillStyle = '#D95D69';
+      ctx.beginPath();
+      ctx.ellipse(cx, my + 0.8 * u, 2.2 * u, 2.7 * u, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (state === 'lose') {
+      ctx.beginPath();
+      ctx.arc(cx, my + 2.8 * u, 3.1 * u, 1.18 * Math.PI, 1.82 * Math.PI);
+      ctx.stroke();
+    } else if (style === 'cat') {
+      ctx.beginPath();
+      ctx.arc(cx - 2.1 * u, my - 0.5 * u, 2.2 * u, 0.1 * Math.PI, 0.92 * Math.PI);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx + 2.1 * u, my - 0.5 * u, 2.2 * u, 0.08 * Math.PI, 0.9 * Math.PI);
+      ctx.stroke();
+    } else if (style === 'grin') {
+      // Energetic toothy grin for Goro!
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(cx, my - 1.2 * u, 4.5 * u, 0.08 * Math.PI, 0.92 * Math.PI);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(cx, my - 1.2 * u, 3.1 * u, 0.14 * Math.PI, 0.86 * Math.PI);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // ---- Protagonist: Polished 2-Head-Tall Chibi Panda (パンダ職人ナギ) ----
+  function drawChibiPandaBody(ctx, u, state, armRaise, t, reduced) {
+    var dark = '#242936';
+    var darkHi = '#3E465C';
+    var scarfFlutter = reduced ? 0 : Math.sin(t * 7.2) * 2.8 * u;
+
+    // Stubby little panda feet with soft highlight & cute pink paw pads
+    var footGrad = ctx.createRadialGradient(-8 * u, -5 * u, 1 * u, -7 * u, -3.5 * u, 7 * u);
+    footGrad.addColorStop(0, darkHi);
+    footGrad.addColorStop(1, dark);
+    ctx.fillStyle = footGrad;
+    ctx.beginPath();
+    ctx.ellipse(-7 * u, -3.5 * u, 6.4 * u, 4.3 * u, -0.15, 0, Math.PI * 2);
+    ctx.ellipse(7 * u, -3.5 * u, 6.4 * u, 4.3 * u, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    if (state === 'damage' || state === 'win') {
+      ctx.fillStyle = '#FA9EAA';
+      ctx.beginPath();
+      ctx.arc(8 * u, -3.2 * u, 2.2 * u, 0, Math.PI * 2);
       ctx.fill();
     }
 
     // Back arm
     ctx.save();
     ctx.translate(-11 * u, -17 * u);
-    ctx.rotate(armRaise > 0 ? -0.9 : 0.3);
+    ctx.rotate(armRaise > 0 ? -1.0 : 0.28);
     ctx.fillStyle = dark;
     ctx.beginPath();
-    ctx.ellipse(0, 4 * u, 4.6 * u, 7.2 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 4.2 * u, 4.8 * u, 7.4 * u, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    // Chubby round panda torso (compact chibi body!)
-    ctx.fillStyle = white;
+    // Chubby round panda torso with warm cream-white shading
+    var bodyGrad = ctx.createRadialGradient(-4 * u, -17 * u, 2 * u, 0, -13 * u, 15 * u);
+    bodyGrad.addColorStop(0, '#FFFFFF');
+    bodyGrad.addColorStop(0.72, '#FAF6EC');
+    bodyGrad.addColorStop(1, '#DDD7CA');
+    ctx.fillStyle = bodyGrad;
     ctx.beginPath();
-    ctx.ellipse(0, -14 * u, 13.5 * u, 11.5 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -14 * u, 13.6 * u, 11.4 * u, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = dark;
-    ctx.lineWidth = Math.max(1.2, 1.8 * u);
+    ctx.lineWidth = Math.max(1.3, 1.85 * u);
     ctx.stroke();
 
-    // Black panda shoulder harness band + coastal workshop scarf
+    // Black panda shoulder band
     ctx.fillStyle = dark;
     ctx.beginPath();
-    ctx.ellipse(0, -21.5 * u, 12.2 * u, 4.4 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -21.2 * u, 12.2 * u, 4.4 * u, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Coral-red workshop bandana around neck with fluttering tail
-    ctx.fillStyle = '#E85D4A';
+    // Coral-red workshop bandana around neck with fluttering ribbon tail
+    var scarfGrad = ctx.createLinearGradient(-10 * u, -25 * u, 10 * u, -21 * u);
+    scarfGrad.addColorStop(0, '#FF7A63');
+    scarfGrad.addColorStop(1, '#C93A2B');
+    ctx.fillStyle = scarfGrad;
     ctx.beginPath();
-    ctx.ellipse(0, -23.5 * u, 10.5 * u, 3.2 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -23.4 * u, 10.8 * u, 3.4 * u, 0, 0, Math.PI * 2);
     ctx.fill();
-    var scarfFlutter = reduced ? 0 : Math.sin(t * 7) * 2.5 * u;
+    ctx.strokeStyle = '#6E1E16';
+    ctx.lineWidth = Math.max(0.9, 1.2 * u);
+    ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(-9 * u, -23.5 * u);
-    ctx.lineTo(-17 * u, -20 * u + scarfFlutter);
-    ctx.lineTo(-14 * u, -15.5 * u + scarfFlutter);
+    ctx.moveTo(-9 * u, -23.4 * u);
+    ctx.quadraticCurveTo(-15 * u, -22 * u + scarfFlutter * 0.5, -18.5 * u, -19.5 * u + scarfFlutter);
+    ctx.lineTo(-14.5 * u, -15.2 * u + scarfFlutter);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Faceted emerald sea-glass charm necklace on belly
+    ctx.fillStyle = '#38E0A0';
+    ctx.beginPath();
+    ctx.moveTo(2 * u, -22 * u);
+    ctx.lineTo(5.6 * u, -18.4 * u);
+    ctx.lineTo(2 * u, -14.8 * u);
+    ctx.lineTo(-1.6 * u, -18.4 * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#125A3E';
+    ctx.lineWidth = Math.max(0.8, 1.1 * u);
+    ctx.stroke();
+    ctx.fillStyle = '#D6FFF0';
+    ctx.beginPath();
+    ctx.moveTo(2 * u, -20.8 * u);
+    ctx.lineTo(3.8 * u, -18.6 * u);
+    ctx.lineTo(2 * u, -17.4 * u);
+    ctx.lineTo(0.4 * u, -18.6 * u);
     ctx.closePath();
     ctx.fill();
 
-    // Tiny emerald sea-glass charm on belly
-    ctx.fillStyle = '#22B37D';
+    // Soft cast shadow beneath head
+    ctx.fillStyle = 'rgba(20, 26, 38, 0.22)';
     ctx.beginPath();
-    ctx.moveTo(2 * u, -21.5 * u);
-    ctx.lineTo(5 * u, -18.5 * u);
-    ctx.lineTo(2 * u, -15.5 * u);
-    ctx.lineTo(-1 * u, -18.5 * u);
-    ctx.closePath();
+    ctx.ellipse(0, -23.2 * u, 11.5 * u, 2.8 * u, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Front arm (punches forward on attack, waves up on damage/win/pinch)
+    // Front arm
     ctx.save();
     ctx.translate(10.5 * u, -17 * u);
-    var frontRot = state === 'attack' ? -1.45 : (armRaise > 0 ? -2.2 : -0.35);
+    var frontRot = state === 'attack' ? -1.48 : (armRaise > 0 ? -2.22 : -0.35);
     ctx.rotate(frontRot);
     ctx.fillStyle = dark;
     ctx.beginPath();
-    ctx.ellipse(0, 4.5 * u, 4.8 * u, 7.6 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 4.5 * u, 4.9 * u, 7.6 * u, 0, 0, Math.PI * 2);
     ctx.fill();
+    if (state === 'attack' || state === 'win') {
+      ctx.fillStyle = '#FA9EAA';
+      ctx.beginPath();
+      ctx.arc(0, 8.2 * u, 2.1 * u, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
 
     // ---- BIG ADORABLE 2-HEAD-TALL PANDA HEAD ----
-    var headY = -38.5 * u;
-    var earBob = reduced ? 0 : Math.sin(t * 5.4) * 0.8 * u;
+    var headY = -38.8 * u;
+    var earBob = reduced ? 0 : Math.sin(t * 5.4) * 0.85 * u;
 
-    // Round fluffy black panda ears
-    ctx.fillStyle = dark;
+    // Fluffy panda ears with soft glossy rim
+    var earXs = [-13.6 * u, 13.6 * u];
+    for (var ei = 0; ei < 2; ei++) {
+      var eg = ctx.createRadialGradient(earXs[ei] - 2 * u, headY - 14.5 * u + earBob, 1 * u, earXs[ei], headY - 12.5 * u + earBob, 7.5 * u);
+      eg.addColorStop(0, darkHi);
+      eg.addColorStop(1, dark);
+      ctx.fillStyle = eg;
+      ctx.beginPath();
+      ctx.arc(earXs[ei], headY - 12.5 * u + earBob, 6.9 * u, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Mochi-round plush panda head gradient
+    var headGrad = ctx.createRadialGradient(-6 * u, headY - 6 * u, 3 * u, 0, headY + 2 * u, 21 * u);
+    headGrad.addColorStop(0, '#FFFFFF');
+    headGrad.addColorStop(0.75, '#FCF9F2');
+    headGrad.addColorStop(1, '#E2DCD0');
+    ctx.fillStyle = headGrad;
     ctx.beginPath();
-    ctx.arc(-13.5 * u, headY - 12.5 * u + earBob, 6.8 * u, 0, Math.PI * 2);
-    ctx.arc(13.5 * u, headY - 12.5 * u + earBob, 6.8 * u, 0, Math.PI * 2);
+    ctx.ellipse(0, headY, 19.2 * u, 17.0 * u, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Plump round white panda head
-    ctx.fillStyle = white;
+    // Artisan crimson headband tied across top forehead + bamboo sprout!
+    ctx.fillStyle = '#E85D4A';
     ctx.beginPath();
-    ctx.ellipse(0, headY, 18.8 * u, 16.8 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, headY - 13.5 * u, 14.5 * u, 3.0 * u, 0, 0, Math.PI * 2);
     ctx.fill();
-
-    // Soft cheek shading
-    ctx.fillStyle = shade;
+    // Cute golden buckle stud on headband
+    ctx.fillStyle = '#FFE078';
     ctx.beginPath();
-    ctx.arc(0, headY + 2 * u, 16.5 * u, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.arc(1.2 * u, headY - 13.5 * u, 2.2 * u, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = white;
+    // Sprouting twin emerald leaves on crown
+    ctx.fillStyle = '#27C485';
     ctx.beginPath();
-    ctx.ellipse(0, headY - 1 * u, 17.5 * u, 15.2 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(-3.5 * u, headY - 18.2 * u, 5.2 * u, 2.4 * u, -0.42, 0, Math.PI * 2);
+    ctx.ellipse(4.0 * u, headY - 17.8 * u, 4.7 * u, 2.2 * u, 0.45, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = '#11583A';
+    ctx.lineWidth = Math.max(0.8, 1.1 * u);
+    ctx.stroke();
 
     // Crisp head outline
     ctx.strokeStyle = dark;
     ctx.lineWidth = Math.max(1.3, 1.9 * u);
     ctx.beginPath();
-    ctx.ellipse(0, headY, 18.8 * u, 16.8 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, headY, 19.2 * u, 17.0 * u, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Cute tiny bamboo-leaf headband accent on forehead
-    ctx.fillStyle = '#22B37D';
-    ctx.beginPath();
-    ctx.ellipse(-3 * u, headY - 15.5 * u, 5 * u, 2.3 * u, -0.35, 0, Math.PI * 2);
-    ctx.ellipse(3.5 * u, headY - 15.2 * u, 4.5 * u, 2.1 * u, 0.4, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Iconic dark slanted panda eye-patches
+    // Iconic slanted panda eye-patches with subtle depth
     ctx.fillStyle = dark;
     ctx.beginPath();
-    ctx.ellipse(-6.2 * u, headY - 0.5 * u, 5.5 * u, 6.4 * u, 0.22, 0, Math.PI * 2);
-    ctx.ellipse(7.8 * u, headY - 0.5 * u, 5.5 * u, 6.4 * u, -0.22, 0, Math.PI * 2);
+    ctx.ellipse(-6.2 * u, headY - 0.5 * u, 5.8 * u, 6.7 * u, 0.22, 0, Math.PI * 2);
+    ctx.ellipse(7.8 * u, headY - 0.5 * u, 5.8 * u, 6.7 * u, -0.22, 0, Math.PI * 2);
     ctx.fill();
 
-    // Rosy chibi cheeks
-    ctx.fillStyle = 'rgba(255, 134, 150, 0.62)';
-    ctx.beginPath();
-    ctx.ellipse(-11.5 * u, headY + 5.5 * u, 3.6 * u, 2.2 * u, 0, 0, Math.PI * 2);
-    ctx.ellipse(12.2 * u, headY + 5.5 * u, 3.6 * u, 2.2 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
+    drawChibiCheeks(ctx, -12.0 * u, 12.6 * u, headY + 5.8 * u, u, 'rgba(255, 134, 152, 0.65)');
 
-    // Panda expressive eyes inside eye-patches
-    drawPandaEyes(ctx, -6.0 * u, 7.6 * u, headY - 0.8 * u, u, state);
+    // Sparkling gemstone emerald-amber eyes inside patches!
+    drawGemChibiEyes(ctx, -5.9 * u, 7.6 * u, headY - 0.7 * u, u, state, {
+      irisTop: '#163D38',
+      irisBot: '#4BF2B5',
+      outline: dark,
+      onDark: true,
+      radius: 3.1,
+      style: 'round',
+      browColor: dark
+    });
 
-    // Cute tiny button nose
+    // Glossy button nose
     ctx.fillStyle = dark;
     ctx.beginPath();
-    ctx.ellipse(1 * u, headY + 4.4 * u, 2.6 * u, 1.8 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(1 * u, headY + 4.4 * u, 2.7 * u, 1.9 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.beginPath();
+    ctx.arc(0.3 * u, headY + 3.8 * u, 0.75 * u, 0, Math.PI * 2);
     ctx.fill();
 
-    // Cute expressive panda mouth
-    ctx.strokeStyle = dark;
-    ctx.lineWidth = Math.max(1.2, 1.6 * u);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    if (state === 'damage') {
-      // Wincing wavy grimace mouth!
-      ctx.moveTo(-3.5 * u, headY + 9.2 * u);
-      ctx.quadraticCurveTo(-1 * u, headY + 6.5 * u, 1 * u, headY + 9.2 * u);
-      ctx.quadraticCurveTo(3.2 * u, headY + 11.4 * u, 5.5 * u, headY + 8.5 * u);
-      ctx.stroke();
-    } else if (state === 'attack') {
-      // Fierce cute shout mouth
-      ctx.fillStyle = '#D94B4B';
-      ctx.arc(1 * u, headY + 9.2 * u, 3.4 * u, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    } else if (state === 'win') {
-      // Big happy open smile
-      ctx.fillStyle = '#F26B7A';
-      ctx.arc(1 * u, headY + 7.5 * u, 4.2 * u, 0.05 * Math.PI, 0.95 * Math.PI);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    } else if (state === 'pinch') {
-      // Worried tiny 'o' mouth
-      ctx.arc(1 * u, headY + 9 * u, 2.4 * u, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (state === 'lose') {
-      ctx.arc(1 * u, headY + 10.5 * u, 3.2 * u, 1.15 * Math.PI, 1.85 * Math.PI);
-      ctx.stroke();
-    } else {
-      // Adorable ':3' cat/panda smile
-      ctx.arc(-1.4 * u, headY + 7.6 * u, 2.4 * u, 0.1 * Math.PI, 0.9 * Math.PI);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(3.4 * u, headY + 7.6 * u, 2.4 * u, 0.1 * Math.PI, 0.9 * Math.PI);
-      ctx.stroke();
-    }
+    drawChibiMouth(ctx, 1 * u, headY + 8.3 * u, u, state, dark, 'cat');
   }
 
-  function drawPandaEyes(ctx, lx, rx, ey, u, state) {
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.fillStyle = '#FFFFFF';
-    ctx.lineWidth = Math.max(1.3, 1.9 * u);
-    ctx.lineCap = 'round';
-
-    if (state === 'damage') {
-      // Super clear wincing '> <' hurt eyes!
-      ctx.beginPath();
-      ctx.moveTo(lx - 2.6 * u, ey - 2.2 * u);
-      ctx.lineTo(lx + 2.2 * u, ey);
-      ctx.lineTo(lx - 2.6 * u, ey + 2.2 * u);
-      ctx.moveTo(rx + 2.6 * u, ey - 2.2 * u);
-      ctx.lineTo(rx - 2.2 * u, ey);
-      ctx.lineTo(rx + 2.6 * u, ey + 2.2 * u);
-      ctx.stroke();
-    } else if (state === 'win') {
-      // Joyful '^ ^' happy curved eyes
-      ctx.beginPath();
-      ctx.arc(lx, ey + 1 * u, 2.8 * u, Math.PI, 2 * Math.PI);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(rx, ey + 1 * u, 2.8 * u, Math.PI, 2 * Math.PI);
-      ctx.stroke();
-    } else if (state === 'lose') {
-      // Dizzy 'X X' eyes
-      ctx.beginPath();
-      ctx.moveTo(lx - 2.2 * u, ey - 2.2 * u);
-      ctx.lineTo(lx + 2.2 * u, ey + 2.2 * u);
-      ctx.moveTo(lx + 2.2 * u, ey - 2.2 * u);
-      ctx.lineTo(lx - 2.2 * u, ey + 2.2 * u);
-      ctx.moveTo(rx - 2.2 * u, ey - 2.2 * u);
-      ctx.lineTo(rx + 2.2 * u, ey + 2.2 * u);
-      ctx.moveTo(rx + 2.2 * u, ey - 2.2 * u);
-      ctx.lineTo(rx - 2.2 * u, ey + 2.2 * u);
-      ctx.stroke();
-    } else if (state === 'pinch') {
-      // Wide startled white ring eyes
-      ctx.beginPath();
-      ctx.arc(lx, ey, 3.2 * u, 0, Math.PI * 2);
-      ctx.arc(rx, ey, 3.2 * u, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#182028';
-      ctx.beginPath();
-      ctx.arc(lx + 0.4 * u, ey, 1.3 * u, 0, Math.PI * 2);
-      ctx.arc(rx + 0.4 * u, ey, 1.3 * u, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      // Big sparkly glossy anime/chibi eyes!
-      ctx.beginPath();
-      ctx.arc(lx + 0.4 * u, ey - 0.5 * u, 2.5 * u, 0, Math.PI * 2);
-      ctx.arc(rx + 0.4 * u, ey - 0.5 * u, 2.5 * u, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#182028';
-      ctx.beginPath();
-      ctx.arc(lx + 0.9 * u, ey - 0.2 * u, 1.2 * u, 0, Math.PI * 2);
-      ctx.arc(rx + 0.9 * u, ey - 0.2 * u, 1.2 * u, 0, Math.PI * 2);
-      ctx.fill();
-      // Tiny eye highlight sparkle
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(lx - 0.5 * u, ey - 1.5 * u, 1.0 * u, 0, Math.PI * 2);
-      ctx.arc(rx - 0.5 * u, ey - 1.5 * u, 1.0 * u, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (state === 'attack') {
-        // Determined eyebrows above eye patches
-        ctx.strokeStyle = '#222730';
-        ctx.lineWidth = Math.max(1.5, 2.1 * u);
-        ctx.beginPath();
-        ctx.moveTo(lx - 4.5 * u, ey - 8 * u);
-        ctx.lineTo(lx + 3.5 * u, ey - 5.5 * u);
-        ctx.moveTo(rx + 4.5 * u, ey - 8 * u);
-        ctx.lineTo(rx - 3.5 * u, ey - 5.5 * u);
-        ctx.stroke();
-      }
-    }
-  }
-
-  // ---- Opponent 1 (Easy): Chibi Sea-Slug Moro (ウミウシのモロ) ----
+  // ---- Stage 1 (Easy): Polished Chibi Sea-Slug Moro (ウミウシのモロ) ----
   function drawChibiMoroBody(ctx, u, state, armRaise, t, reduced) {
-    var outline = '#183C42';
-    var bob = reduced ? 0 : Math.sin(t * 6) * 1.5 * u;
+    var outline = '#17424A';
+    var bob = reduced ? 0 : Math.sin(t * 5.8) * 1.8 * u;
 
-    // Squishy rounded chibi body
-    ctx.fillStyle = '#6AC8B9';
+    // Back ruffled coral mantle cape
+    ctx.fillStyle = '#F27C66';
     ctx.beginPath();
-    ctx.ellipse(0, -13 * u, 15 * u, 12.5 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = Math.max(1.2, 1.8 * u);
-    ctx.stroke();
-
-    // Cream belly
-    ctx.fillStyle = '#EFE3CA';
-    ctx.beginPath();
-    ctx.ellipse(2 * u, -11 * u, 9.5 * u, 8.2 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Little coral fins
-    ctx.fillStyle = '#E86E58';
-    ctx.beginPath();
-    ctx.ellipse(11 * u, -15 * u - armRaise * 5 * u, 5 * u, 3.2 * u, -0.4, 0, Math.PI * 2);
-    ctx.ellipse(-11 * u, -14 * u - armRaise * 4 * u, 4.5 * u, 3 * u, 0.4, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Big cute head
-    var headY = -36 * u;
-    // Coral antennae
-    ctx.strokeStyle = '#E85D4A';
-    ctx.lineWidth = Math.max(2.2, 3.8 * u);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(-6 * u, headY - 12 * u);
-    ctx.quadraticCurveTo(-11 * u, headY - 22 * u + bob, -7 * u, headY - 25 * u + bob);
-    ctx.moveTo(6 * u, headY - 12 * u);
-    ctx.quadraticCurveTo(11 * u, headY - 22 * u - bob, 7 * u, headY - 25 * u - bob);
-    ctx.stroke();
-
-    ctx.fillStyle = '#78D4C5';
-    ctx.beginPath();
-    ctx.ellipse(0, headY, 17.5 * u, 15.5 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = Math.max(1.2, 1.8 * u);
-    ctx.stroke();
-
-    // Cream face spot
-    ctx.fillStyle = '#F6ECDA';
-    ctx.beginPath();
-    ctx.ellipse(1.5 * u, headY + 2 * u, 13.5 * u, 11.2 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    drawGenericChibiFace(ctx, 1.5 * u, headY + 1 * u, u, state, outline);
-  }
-
-  // ---- Story Stage 2: Chibi Hermit-Crab Smith Goro (ヤドカリ鍛冶のゴロ) ----
-  function drawChibiGoroBody(ctx, u, state, armRaise, t, reduced) {
-    var outline = '#3A1912';
-    var hammerSwing = state === 'attack' ? -1.35 : (armRaise > 0 ? -0.9 : Math.sin(t * 5) * 0.12);
-
-    // Little crab legs
-    ctx.fillStyle = '#C94429';
-    ctx.beginPath();
-    ctx.ellipse(-7 * u, -3 * u, 5.2 * u, 3.2 * u, -0.2, 0, Math.PI * 2);
-    ctx.ellipse(7 * u, -3 * u, 5.2 * u, 3.2 * u, 0.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Big spiral shell backpack behind torso
-    ctx.fillStyle = '#B87A4B';
-    ctx.beginPath();
-    ctx.ellipse(-9 * u, -16 * u, 13 * u, 11 * u, -0.35, 0, Math.PI * 2);
+    ctx.ellipse(-2 * u, -13 * u, 16.5 * u, 11.2 * u, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = outline;
     ctx.lineWidth = Math.max(1.2, 1.7 * u);
     ctx.stroke();
-    ctx.strokeStyle = '#6D3E1F';
-    ctx.lineWidth = Math.max(1, 1.5 * u);
-    ctx.beginPath();
-    ctx.arc(-11 * u, -16 * u, 6.2 * u, 0, Math.PI * 1.55);
-    ctx.stroke();
 
-    // Sturdy smith apron torso
-    ctx.fillStyle = '#E65C3E';
+    // Translucent mint-jelly squishy chibi body
+    var bodyGrad = ctx.createRadialGradient(-4 * u, -18 * u, 2 * u, 0, -13 * u, 16 * u);
+    bodyGrad.addColorStop(0, '#B5FAF0');
+    bodyGrad.addColorStop(0.55, '#68CEBF');
+    bodyGrad.addColorStop(1, '#3BA196');
+    ctx.fillStyle = bodyGrad;
     ctx.beginPath();
-    ctx.ellipse(1 * u, -14 * u, 12.5 * u, 11 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -13 * u, 14.8 * u, 12.2 * u, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = outline;
     ctx.lineWidth = Math.max(1.2, 1.8 * u);
     ctx.stroke();
 
-    // Leather smith apron strap
-    ctx.fillStyle = '#4B3427';
-    ctx.fillRect(-7 * u, -19 * u, 15 * u, 11 * u);
-    ctx.fillStyle = '#F0B829';
-    ctx.fillRect(-7 * u, -14 * u, 15 * u, 2.5 * u);
+    // Warm cream belly + cute coral polka dots
+    ctx.fillStyle = '#FAF0DC';
+    ctx.beginPath();
+    ctx.ellipse(2 * u, -11 * u, 9.6 * u, 8.2 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#F7927D';
+    ctx.beginPath();
+    ctx.arc(-9.5 * u, -12 * u, 2.2 * u, 0, Math.PI * 2);
+    ctx.arc(-7 * u, -7 * u, 1.7 * u, 0, Math.PI * 2);
+    ctx.fill();
 
-    // Front crab claw holding mini forge hammer
+    // Cute waving coral fins
+    ctx.fillStyle = '#F27A63';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.1, 1.5 * u);
+    ctx.beginPath();
+    ctx.ellipse(12 * u, -15 * u - armRaise * 5 * u, 5.4 * u, 3.3 * u, -0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(-11.5 * u, -14 * u - armRaise * 4 * u, 4.8 * u, 3.0 * u, 0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Soft cast shadow under head
+    ctx.fillStyle = 'rgba(20, 62, 68, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(0, -23 * u, 11 * u, 2.6 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // ---- Big Cute Sea-Slug Head + Glowing Coral Antennae + Scallop Cap ----
+    var headY = -36.5 * u;
+
+    // Bunny-like bouncing coral antennae with glowing tips!
+    ctx.strokeStyle = '#E85D4A';
+    ctx.lineWidth = Math.max(2.6, 4.4 * u);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-7 * u, headY - 12 * u);
+    ctx.quadraticCurveTo(-13 * u, headY - 22 * u + bob, -8.5 * u, headY - 26.5 * u + bob);
+    ctx.moveTo(7 * u, headY - 12 * u);
+    ctx.quadraticCurveTo(13 * u, headY - 22 * u - bob, 8.5 * u, headY - 26.5 * u - bob);
+    ctx.stroke();
+    ctx.fillStyle = '#FFD3B8';
+    ctx.beginPath();
+    ctx.arc(-8.5 * u, headY - 26.5 * u + bob, 2.6 * u, 0, Math.PI * 2);
+    ctx.arc(8.5 * u, headY - 26.5 * u - bob, 2.6 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Glossy jelly head gradient
+    var headGrad = ctx.createRadialGradient(-5 * u, headY - 6 * u, 2 * u, 0, headY + 2 * u, 20 * u);
+    headGrad.addColorStop(0, '#C7FFF7');
+    headGrad.addColorStop(0.55, '#72D9C9');
+    headGrad.addColorStop(1, '#41A89B');
+    ctx.fillStyle = headGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, headY, 18.0 * u, 15.8 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.3, 1.85 * u);
+    ctx.stroke();
+
+    // Jelly rim specular highlight on forehead
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.beginPath();
+    ctx.ellipse(-6 * u, headY - 10 * u, 5.2 * u, 2.1 * u, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cute tiny pastel pink scallop shell hat perched on top!
+    ctx.fillStyle = '#FFB5B0';
+    ctx.beginPath();
+    ctx.arc(1 * u, headY - 14.5 * u, 6.2 * u, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#994748';
+    ctx.lineWidth = Math.max(1, 1.35 * u);
+    ctx.stroke();
+
+    // Soft cream face mask
+    ctx.fillStyle = '#FCF4E3';
+    ctx.beginPath();
+    ctx.ellipse(1.5 * u, headY + 2.2 * u, 13.8 * u, 11.2 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    drawChibiCheeks(ctx, -7.8 * u, 10.8 * u, headY + 5.2 * u, u, 'rgba(255, 130, 140, 0.58)');
+
+    // Gentle droopy amber-gold sparkly eyes!
+    drawGemChibiEyes(ctx, -4.3 * u, 7.3 * u, headY + 0.6 * u, u, state, {
+      irisTop: '#5E3818',
+      irisBot: '#F7C459',
+      outline: outline,
+      radius: 3.1,
+      style: 'droopy'
+    });
+
+    drawChibiMouth(ctx, 1.5 * u, headY + 7.2 * u, u, state, outline, 'cat');
+  }
+
+  // ---- Stage 2: Polished Chibi Hermit-Crab Smith Goro (ヤドカリ鍛冶のゴロ) ----
+  function drawChibiGoroBody(ctx, u, state, armRaise, t, reduced) {
+    var outline = '#3A1810';
+    var hammerSwing = state === 'attack' ? -1.42 : (armRaise > 0 ? -0.95 : (reduced ? 0 : Math.sin(t * 5.2) * 0.14));
+
+    // Sturdy crab feet
+    ctx.fillStyle = '#BA3B22';
+    ctx.beginPath();
+    ctx.ellipse(-7 * u, -3 * u, 5.5 * u, 3.3 * u, -0.2, 0, Math.PI * 2);
+    ctx.ellipse(7 * u, -3 * u, 5.5 * u, 3.3 * u, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Richly shaded spiral conch shell backpack
+    var shellGrad = ctx.createRadialGradient(-12 * u, -20 * u, 2 * u, -9 * u, -15 * u, 15 * u);
+    shellGrad.addColorStop(0, '#F0BD86');
+    shellGrad.addColorStop(0.55, '#BD7A44');
+    shellGrad.addColorStop(1, '#75411D');
+    ctx.fillStyle = shellGrad;
+    ctx.beginPath();
+    ctx.ellipse(-9.5 * u, -16 * u, 13.4 * u, 11.4 * u, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.7 * u);
+    ctx.stroke();
+    ctx.strokeStyle = '#5E3012';
+    ctx.lineWidth = Math.max(1.1, 1.7 * u);
+    ctx.beginPath();
+    ctx.arc(-11 * u, -16 * u, 6.8 * u, 0, Math.PI * 1.55);
+    ctx.stroke();
+
+    // Left crab pincer claw waving for balance
+    ctx.fillStyle = '#EB6242';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.1, 1.5 * u);
+    ctx.beginPath();
+    ctx.arc(-12 * u, -15 * u - armRaise * 4 * u, 4.8 * u, 0.35 * Math.PI, 1.95 * Math.PI);
+    ctx.lineTo(-12 * u, -15 * u - armRaise * 4 * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Red crab body + leather smith apron + golden buckle
+    var bodyGrad = ctx.createRadialGradient(-2 * u, -18 * u, 2 * u, 1 * u, -14 * u, 14 * u);
+    bodyGrad.addColorStop(0, '#FF8A68');
+    bodyGrad.addColorStop(0.6, '#E25536');
+    bodyGrad.addColorStop(1, '#A63119');
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.ellipse(1 * u, -14 * u, 12.6 * u, 11.2 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.8 * u);
+    ctx.stroke();
+
+    // Leather smith apron
+    ctx.fillStyle = '#4B3225';
+    ctx.beginPath();
+    roundedRectPath(ctx, -6.5 * u, -19.5 * u, 14.5 * u, 11.5 * u, 2.5 * u);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(0.9, 1.3 * u);
+    ctx.stroke();
+    ctx.fillStyle = '#F2BD39';
+    ctx.fillRect(-6.5 * u, -14.2 * u, 14.5 * u, 2.6 * u);
+    ctx.fillStyle = '#FFF2A6';
+    ctx.fillRect(-1 * u, -14.8 * u, 3.8 * u, 3.8 * u);
+
+    // Front crab claw wielding gleaming steel forge hammer!
     ctx.save();
     ctx.translate(11 * u, -17 * u);
     ctx.rotate(hammerSwing);
-    // Wooden handle
-    ctx.strokeStyle = '#7D5C43';
-    ctx.lineWidth = Math.max(1.8, 2.6 * u);
+    ctx.strokeStyle = '#7D5438';
+    ctx.lineWidth = Math.max(2.0, 2.9 * u);
     ctx.beginPath();
-    ctx.moveTo(0, 2 * u);
-    ctx.lineTo(10 * u, -12 * u);
+    ctx.moveTo(0, 2.5 * u);
+    ctx.lineTo(10.5 * u, -12.5 * u);
     ctx.stroke();
-    // Steel hammer head
-    ctx.fillStyle = '#9BAAB2';
+    // Metallic gradient hammer head
+    var hamGrad = ctx.createLinearGradient(5 * u, -19 * u, 16 * u, -11 * u);
+    hamGrad.addColorStop(0, '#EDF5FA');
+    hamGrad.addColorStop(0.5, '#95AAB8');
+    hamGrad.addColorStop(1, '#526573');
+    ctx.fillStyle = hamGrad;
     ctx.strokeStyle = outline;
-    ctx.lineWidth = Math.max(1, 1.4 * u);
+    ctx.lineWidth = Math.max(1, 1.5 * u);
     ctx.beginPath();
-    roundedRectPath(ctx, 5 * u, -18 * u, 11 * u, 7 * u, 2 * u);
+    roundedRectPath(ctx, 4.5 * u, -19 * u, 12 * u, 7.6 * u, 2.2 * u);
     ctx.fill();
     ctx.stroke();
-    // Red crab claw grip
-    ctx.fillStyle = '#E65C3E';
+    // Red claw grip
+    ctx.fillStyle = '#E85A3B';
     ctx.beginPath();
     ctx.arc(2 * u, 0, 5.2 * u, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.restore();
 
-    // ---- Big 2-head-tall Hermit Crab Head + Conch Helmet ----
-    var headY = -36.5 * u;
-    ctx.fillStyle = '#F07556';
+    // ---- Big Hermit Crab Head + Striped Glossy Conch Helmet ----
+    var headY = -36.8 * u;
+    var faceBase = ctx.createRadialGradient(-4 * u, headY - 4 * u, 2 * u, 0, headY, 18 * u);
+    faceBase.addColorStop(0, '#FF9675');
+    faceBase.addColorStop(1, '#D85336');
+    ctx.fillStyle = faceBase;
     ctx.beginPath();
-    ctx.ellipse(0, headY, 17.2 * u, 15.2 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, headY, 17.5 * u, 15.2 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.3, 1.85 * u);
+    ctx.stroke();
+
+    // Warm peach face oval
+    ctx.fillStyle = '#FDE5CE';
+    ctx.beginPath();
+    ctx.ellipse(2 * u, headY + 2.2 * u, 13.2 * u, 10.6 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Multi-layered glossy conch helmet with golden rim & rivets!
+    var helmGrad = ctx.createLinearGradient(-15 * u, headY - 26 * u, 15 * u, headY - 8 * u);
+    helmGrad.addColorStop(0, '#F5CA93');
+    helmGrad.addColorStop(0.5, '#D28E52');
+    helmGrad.addColorStop(1, '#8F5226');
+    ctx.fillStyle = helmGrad;
+    ctx.beginPath();
+    ctx.arc(0, headY - 8 * u, 17.8 * u, Math.PI, 2 * Math.PI);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.8 * u);
+    ctx.stroke();
+    // Conch spire tip
+    ctx.fillStyle = '#F7D29E';
+    ctx.beginPath();
+    ctx.moveTo(-6.2 * u, headY - 21.5 * u);
+    ctx.lineTo(1 * u, headY - 31 * u);
+    ctx.lineTo(8.2 * u, headY - 21.5 * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Helmet stripe ridges
+    ctx.strokeStyle = 'rgba(94, 48, 18, 0.45)';
+    ctx.lineWidth = Math.max(1, 1.5 * u);
+    ctx.beginPath();
+    ctx.moveTo(-11 * u, headY - 12 * u);
+    ctx.quadraticCurveTo(0, headY - 17 * u, 11 * u, headY - 12 * u);
+    ctx.stroke();
+    // Gold headband with rivets
+    ctx.fillStyle = '#F2BD39';
+    ctx.fillRect(-17.4 * u, headY - 10.4 * u, 34.8 * u, 3.8 * u);
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(0.9, 1.2 * u);
+    ctx.strokeRect(-17.4 * u, headY - 10.4 * u, 34.8 * u, 3.8 * u);
+    ctx.fillStyle = '#FFF6C4';
+    ctx.beginPath();
+    ctx.arc(-9 * u, headY - 8.5 * u, 1.2 * u, 0, Math.PI * 2);
+    ctx.arc(1 * u, headY - 8.5 * u, 1.3 * u, 0, Math.PI * 2);
+    ctx.arc(11 * u, headY - 8.5 * u, 1.2 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    drawChibiCheeks(ctx, -7.2 * u, 11.4 * u, headY + 5.6 * u, u, 'rgba(248, 112, 92, 0.52)');
+
+    // Fiery passionate amber-orange eyes + bold smith brows!
+    drawGemChibiEyes(ctx, -3.5 * u, 7.7 * u, headY + 1.0 * u, u, state, {
+      irisTop: '#5E200E',
+      irisBot: '#FF9A3C',
+      outline: outline,
+      radius: 3.1,
+      style: 'fierce',
+      browColor: '#4A1F12'
+    });
+
+    drawChibiMouth(ctx, 2.1 * u, headY + 7.4 * u, u, state, outline, 'grin');
+  }
+
+  // ---- Stage 3 (Normal): Polished Chibi Lighthouse Keeper Hakuto (灯台守のハクト) ----
+  function drawChibiHakutoBody(ctx, u, state, armRaise, t, reduced) {
+    var outline = '#162533';
+    var scarfWave = reduced ? 0 : Math.sin(t * 5.2) * 2.2 * u;
+
+    // Polished sea boots
+    ctx.fillStyle = '#1E2833';
+    ctx.beginPath();
+    ctx.ellipse(-6.2 * u, -3.2 * u, 5.8 * u, 3.8 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(6.2 * u, -3.2 * u, 5.8 * u, 3.8 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tailored navy pea-coat body with gold buttons
+    var coatGrad = ctx.createRadialGradient(-4 * u, -18 * u, 2 * u, 0, -14 * u, 15 * u);
+    coatGrad.addColorStop(0, '#3D6E8F');
+    coatGrad.addColorStop(0.65, '#254B66');
+    coatGrad.addColorStop(1, '#142D40');
+    ctx.fillStyle = coatGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, -14 * u, 13.8 * u, 11.6 * u, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = outline;
     ctx.lineWidth = Math.max(1.2, 1.8 * u);
     ctx.stroke();
 
-    // Warm face mask
-    ctx.fillStyle = '#FCE1C8';
+    // Brass coat buttons & belt
+    ctx.fillStyle = '#F2C144';
+    ctx.fillRect(-10.5 * u, -13.5 * u, 21 * u, 2.6 * u);
     ctx.beginPath();
-    ctx.ellipse(2 * u, headY + 2 * u, 13 * u, 10.5 * u, 0, 0, Math.PI * 2);
+    ctx.arc(-3 * u, -17.5 * u, 1.4 * u, 0, Math.PI * 2);
+    ctx.arc(4 * u, -17.5 * u, 1.4 * u, 0, Math.PI * 2);
     ctx.fill();
 
-    // Spiral conch shell helmet on top!
-    ctx.fillStyle = '#D99B62';
+    // Cozy fluttering ivory knit scarf
+    ctx.fillStyle = '#F5EDE0';
     ctx.beginPath();
-    ctx.arc(0, headY - 8 * u, 17.4 * u, Math.PI, 2 * Math.PI);
+    ctx.ellipse(0, -22.5 * u, 11 * u, 3.2 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-8 * u, -22.5 * u);
+    ctx.lineTo(-16.5 * u, -18.5 * u + scarfWave);
+    ctx.lineTo(-13 * u, -14.5 * u + scarfWave);
+    ctx.closePath();
+    ctx.fill();
+
+    // Glowing brass lighthouse lantern in front hand (casts real warm aura!)
+    var lx = 14.5 * u;
+    var ly = -16 * u - armRaise * 6 * u;
+    var lanGlow = ctx.createRadialGradient(lx, ly, 1 * u, lx, ly, 11 * u);
+    lanGlow.addColorStop(0, 'rgba(255, 240, 150, 0.85)');
+    lanGlow.addColorStop(0.5, 'rgba(240, 184, 41, 0.28)');
+    lanGlow.addColorStop(1, 'rgba(240, 184, 41, 0)');
+    ctx.fillStyle = lanGlow;
+    ctx.beginPath();
+    ctx.arc(lx, ly, 11 * u, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFF5B8';
+    ctx.beginPath();
+    ctx.arc(lx, ly, 4.1 * u, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#6E4C1B';
+    ctx.lineWidth = Math.max(1.2, 1.6 * u);
+    ctx.stroke();
+    ctx.fillStyle = '#B8842E';
+    ctx.fillRect(lx - 3.5 * u, ly - 5.2 * u, 7 * u, 2 * u);
+
+    // ---- Big Chibi Head + Fluffy Cloud Beard + Admiral Cap ----
+    var headY = -37.2 * u;
+    var skinGrad = ctx.createRadialGradient(-4 * u, headY - 4 * u, 2 * u, 0, headY, 17 * u);
+    skinGrad.addColorStop(0, '#FBE0C6');
+    skinGrad.addColorStop(0.75, '#EBC09D');
+    skinGrad.addColorStop(1, '#CC9B78');
+    ctx.fillStyle = skinGrad;
+    ctx.beginPath();
+    ctx.arc(0, headY, 17.0 * u, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.3, 1.85 * u);
+    ctx.stroke();
+
+    // Fluffy cloud-like silver-white beard with soft shadow
+    var beardGrad = ctx.createLinearGradient(0, headY + 4 * u, 0, headY + 20 * u);
+    beardGrad.addColorStop(0, '#FFFFFF');
+    beardGrad.addColorStop(1, '#CFD7DE');
+    ctx.fillStyle = beardGrad;
+    ctx.beginPath();
+    ctx.arc(1 * u, headY + 6.5 * u, 14.8 * u, 0.06 * Math.PI, 0.94 * Math.PI);
+    ctx.quadraticCurveTo(1 * u, headY + 13 * u, 15.5 * u, headY + 8 * u);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1, 1.4 * u);
+    ctx.beginPath();
+    ctx.arc(1 * u, headY + 6.5 * u, 14.8 * u, 0.08 * Math.PI, 0.92 * Math.PI);
+    ctx.stroke();
+
+    // Distinguished sailor captain cap with glossy visor & golden anchor emblem!
+    var capGrad = ctx.createLinearGradient(0, headY - 24 * u, 0, headY - 7 * u);
+    capGrad.addColorStop(0, '#2F5C7A');
+    capGrad.addColorStop(1, '#18364A');
+    ctx.fillStyle = capGrad;
+    ctx.beginPath();
+    ctx.arc(0, headY - 7.5 * u, 17.8 * u, Math.PI, 2 * Math.PI);
     ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.8 * u);
     ctx.stroke();
-    // Conch horn tip
-    ctx.fillStyle = '#F0C792';
+    // Gold braid band
+    ctx.fillStyle = '#F2C144';
+    ctx.fillRect(-16.5 * u, headY - 10.2 * u, 33 * u, 2.4 * u);
+    // Glossy visor
+    ctx.fillStyle = '#102230';
     ctx.beginPath();
-    ctx.moveTo(-6 * u, headY - 21 * u);
-    ctx.lineTo(1 * u, headY - 30 * u);
-    ctx.lineTo(8 * u, headY - 21 * u);
-    ctx.closePath();
+    roundedRectPath(ctx, -18.5 * u, headY - 8.6 * u, 39 * u, 4.4 * u, 2 * u);
     ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+    ctx.fillRect(-10 * u, headY - 7.8 * u, 18 * u, 1.1 * u);
+    // Golden emblem medallion
+    ctx.fillStyle = '#FFE078';
+    ctx.beginPath();
+    ctx.arc(2 * u, headY - 15.8 * u, 3.8 * u, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#805A16';
+    ctx.lineWidth = Math.max(0.8, 1.2 * u);
     ctx.stroke();
-    // Golden headband rivet
-    ctx.fillStyle = '#F0B829';
-    ctx.fillRect(-17 * u, headY - 10 * u, 34 * u, 3.6 * u);
 
-    drawGenericChibiFace(ctx, 2 * u, headY + 1.5 * u, u, state, outline);
+    drawChibiCheeks(ctx, -8.0 * u, 11.2 * u, headY + 3.6 * u, u, 'rgba(242, 128, 122, 0.45)');
 
-    // Bold smith eyebrows
-    if (state === 'idle' || state === 'attack') {
-      ctx.strokeStyle = outline;
-      ctx.lineWidth = Math.max(1.5, 2.2 * u);
-      ctx.beginPath();
-      ctx.moveTo(-7 * u, headY - 4.5 * u);
-      ctx.lineTo(-1 * u, headY - 2.8 * u);
-      ctx.moveTo(11 * u, headY - 4.5 * u);
-      ctx.lineTo(5 * u, headY - 2.8 * u);
-      ctx.stroke();
-    }
+    // Calm dependable sapphire eyes + fluffy white eyebrows!
+    drawGemChibiEyes(ctx, -3.8 * u, 7.2 * u, headY + 0.4 * u, u, state, {
+      irisTop: '#16385E',
+      irisBot: '#68B8F7',
+      outline: outline,
+      radius: 2.9,
+      style: 'gentle',
+      whiteBrows: true
+    });
+
+    drawChibiMouth(ctx, 1.6 * u, headY + 6.8 * u, u, state, '#5D4B43', 'smile');
   }
 
-  // ---- Story Stage 4: Chibi Jellyfish Diva Lulu (クラゲ歌姫のルル) ----
+  // ---- Stage 4: Polished Chibi Jellyfish Diva Lulu (クラゲ歌姫のルル) ----
   function drawChibiLuluBody(ctx, u, state, armRaise, t, reduced) {
-    var outline = '#2E1E4E';
-    var sway = reduced ? 0 : Math.sin(t * 5.2) * 3.2 * u;
+    var outline = '#321E59';
+    var sway = reduced ? 0 : Math.sin(t * 5.0) * 3.4 * u;
 
-    // Flowing luminous tentacle ribbons (floating gently above ground)
-    ctx.strokeStyle = '#9E78F0';
-    ctx.lineWidth = Math.max(2, 3.4 * u);
+    // Flowing translucent aurora tentacle ribbons
+    var ribColors = ['#9A74F5', '#6FE6F0', '#E08AF5'];
     ctx.lineCap = 'round';
     for (var ri = -1; ri <= 1; ri++) {
+      ctx.strokeStyle = ribColors[ri + 1];
+      ctx.lineWidth = Math.max(2.2, 3.8 * u);
       ctx.beginPath();
-      ctx.moveTo(ri * 6 * u, -10 * u);
-      ctx.quadraticCurveTo(ri * 8 * u + sway * 0.8, -5 * u, ri * 6 * u - sway, -1 * u);
+      ctx.moveTo(ri * 6.2 * u, -10 * u);
+      ctx.quadraticCurveTo(ri * 8.5 * u + sway * 0.85, -4.5 * u, ri * 6.5 * u - sway, -0.5 * u);
       ctx.stroke();
     }
 
-    // Translucent frilly dress body
-    var dressGrad = ctx.createLinearGradient(0, -24 * u, 0, -6 * u);
-    dressGrad.addColorStop(0, '#B98EFF');
-    dressGrad.addColorStop(1, '#7CECE8');
+    // Layered pastel aurora chiffon dress
+    var dressGrad = ctx.createLinearGradient(0, -24 * u, 0, -5 * u);
+    dressGrad.addColorStop(0, '#D4B0FF');
+    dressGrad.addColorStop(0.55, '#9F7EF7');
+    dressGrad.addColorStop(1, '#7AF2EC');
     ctx.fillStyle = dressGrad;
     ctx.beginPath();
-    ctx.moveTo(-10 * u, -22 * u);
-    ctx.quadraticCurveTo(-14 * u, -10 * u, -11 * u, -6 * u);
-    ctx.quadraticCurveTo(0, -3 * u, 11 * u, -6 * u);
-    ctx.quadraticCurveTo(14 * u, -10 * u, 10 * u, -22 * u);
+    ctx.moveTo(-9.5 * u, -22.5 * u);
+    ctx.quadraticCurveTo(-15 * u, -10 * u, -12 * u, -5.5 * u);
+    ctx.quadraticCurveTo(-6 * u, -3 * u, 0, -5.5 * u);
+    ctx.quadraticCurveTo(6 * u, -3 * u, 12 * u, -5.5 * u);
+    ctx.quadraticCurveTo(15 * u, -10 * u, 9.5 * u, -22.5 * u);
     ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = outline;
-    ctx.lineWidth = Math.max(1.1, 1.6 * u);
+    ctx.lineWidth = Math.max(1.1, 1.65 * u);
     ctx.stroke();
 
-    // Glowing pearl brooch
-    ctx.fillStyle = '#FFF7D6';
+    // Glowing pearl collar & gem brooch
+    ctx.fillStyle = '#FFF9E0';
     ctx.beginPath();
-    ctx.arc(1 * u, -17 * u, 3.2 * u, 0, Math.PI * 2);
+    ctx.arc(1 * u, -18.5 * u, 3.3 * u, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = '#9E78F0';
+    ctx.lineWidth = Math.max(0.8, 1.1 * u);
+    ctx.stroke();
 
-    // Delicate arms + floating musical note on attack/win
-    ctx.fillStyle = '#EDE2FF';
-    ctx.beginPath();
-    ctx.ellipse(-11 * u, -16 * u - armRaise * 5 * u, 4 * u, 2.8 * u, 0.4, 0, Math.PI * 2);
-    ctx.ellipse(11 * u, -16 * u - armRaise * 6 * u, 4.2 * u, 2.8 * u, -0.4, 0, Math.PI * 2);
-    ctx.fill();
-
-    // ---- Big 2-head-tall Head + Translucent Glowing Jellyfish Bell Cap ----
-    var headY = -36 * u;
-    ctx.fillStyle = '#F7F1FF';
-    ctx.beginPath();
-    ctx.ellipse(0, headY + 1 * u, 15.8 * u, 14.5 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Delicate arms + glowing pearl music wand!
+    ctx.fillStyle = '#F7F0FF';
     ctx.strokeStyle = outline;
-    ctx.lineWidth = Math.max(1.1, 1.6 * u);
+    ctx.lineWidth = Math.max(1, 1.4 * u);
+    ctx.beginPath();
+    ctx.ellipse(-11.2 * u, -16 * u - armRaise * 5 * u, 4.1 * u, 2.8 * u, 0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(11.4 * u, -16 * u - armRaise * 6 * u, 4.3 * u, 2.8 * u, -0.42, 0, Math.PI * 2);
+    ctx.fill();
     ctx.stroke();
 
-    // Translucent pastel jellyfish dome umbrella cap
-    var bellGrad = ctx.createRadialGradient(-4 * u, headY - 16 * u, 2 * u, 0, headY - 10 * u, 22 * u);
-    bellGrad.addColorStop(0, '#E8FBFF');
-    bellGrad.addColorStop(0.55, '#B78CFF');
-    bellGrad.addColorStop(1, '#7952C9');
-    ctx.fillStyle = bellGrad;
+    // Mini pearl chime wand in front hand
+    var wx = 15.5 * u;
+    var wy = -21 * u - armRaise * 6 * u;
+    ctx.strokeStyle = '#F0C869';
+    ctx.lineWidth = Math.max(1.2, 1.8 * u);
     ctx.beginPath();
-    ctx.arc(0, headY - 7 * u, 20 * u, Math.PI, 2 * Math.PI);
-    // Scalloped translucent frills along brim
-    ctx.quadraticCurveTo(15 * u, headY - 2 * u, 10 * u, headY - 6 * u);
-    ctx.quadraticCurveTo(5 * u, headY - 1 * u, 0, headY - 6 * u);
-    ctx.quadraticCurveTo(-5 * u, headY - 1 * u, -10 * u, headY - 6 * u);
-    ctx.quadraticCurveTo(-15 * u, headY - 2 * u, -20 * u, headY - 7 * u);
-    ctx.closePath();
+    ctx.moveTo(12 * u, -15 * u - armRaise * 5 * u);
+    ctx.lineTo(wx, wy);
+    ctx.stroke();
+    ctx.fillStyle = '#B4FFF9';
+    ctx.beginPath();
+    ctx.arc(wx, wy, 3.1 * u, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(wx - 0.8 * u, wy - 0.8 * u, 1.1 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    // ---- Big Porcelain Head + Aurora Translucent Jellyfish Bell Veil ----
+    var headY = -36.5 * u;
+    var faceGrad = ctx.createRadialGradient(-3 * u, headY - 3 * u, 2 * u, 0, headY + 2 * u, 16 * u);
+    faceGrad.addColorStop(0, '#FFFFFF');
+    faceGrad.addColorStop(1, '#EFE5FA');
+    ctx.fillStyle = faceGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, headY + 1.2 * u, 16.0 * u, 14.6 * u, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = outline;
     ctx.lineWidth = Math.max(1.2, 1.7 * u);
     ctx.stroke();
 
-    // Glowing starlight dots inside jellyfish cap
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    // Aurora translucent jellyfish bell umbrella cap
+    var bellGrad = ctx.createRadialGradient(-5 * u, headY - 18 * u, 2 * u, 0, headY - 10 * u, 23 * u);
+    bellGrad.addColorStop(0, '#F0FFFF');
+    bellGrad.addColorStop(0.42, '#C8A2FF');
+    bellGrad.addColorStop(0.82, '#8F62E6');
+    bellGrad.addColorStop(1, '#6845B8');
+    ctx.fillStyle = bellGrad;
     ctx.beginPath();
-    ctx.arc(-7 * u, headY - 17 * u, 2.2 * u, 0, Math.PI * 2);
-    ctx.arc(6 * u, headY - 19 * u, 1.8 * u, 0, Math.PI * 2);
-    ctx.arc(1 * u, headY - 13 * u, 1.4 * u, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Pearl bow on right brim
-    ctx.fillStyle = '#7CECE8';
-    ctx.beginPath();
-    ctx.ellipse(15 * u, headY - 12 * u, 4.5 * u, 2.5 * u, 0.4, 0, Math.PI * 2);
-    ctx.ellipse(12 * u, headY - 15 * u, 4.2 * u, 2.4 * u, -0.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#FFF9DC';
-    ctx.beginPath();
-    ctx.arc(13.5 * u, headY - 13.5 * u, 2.2 * u, 0, Math.PI * 2);
-    ctx.fill();
-
-    drawGenericChibiFace(ctx, 1 * u, headY + 2.5 * u, u, state, outline);
-
-    // Floating musical note aura when singing/attacking
-    if (state === 'attack' || state === 'win') {
-      ctx.fillStyle = '#FFE37A';
-      ctx.font = 'bold ' + Math.round(11 * u) + 'px sans-serif';
-      ctx.fillText('♪', 17 * u, headY - 20 * u - Math.abs(sway));
-    }
-  }
-
-  // ---- Opponent 2 (Normal): Chibi Lighthouse Keeper Hakuto (灯台守のハクト) ----
-  function drawChibiHakutoBody(ctx, u, state, armRaise) {
-    var outline = '#182833';
-
-    // Boots
-    ctx.fillStyle = '#222A32';
-    ctx.beginPath();
-    ctx.ellipse(-6 * u, -3 * u, 5.5 * u, 3.6 * u, 0, 0, Math.PI * 2);
-    ctx.ellipse(6 * u, -3 * u, 5.5 * u, 3.6 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Chibi coat body
-    ctx.fillStyle = '#2A4E66';
-    ctx.beginPath();
-    ctx.ellipse(0, -14 * u, 13.5 * u, 11.5 * u, 0, 0, Math.PI * 2);
+    ctx.arc(0, headY - 7 * u, 20.6 * u, Math.PI, 2 * Math.PI);
+    ctx.quadraticCurveTo(15.5 * u, headY - 1.5 * u, 10.2 * u, headY - 6 * u);
+    ctx.quadraticCurveTo(5.1 * u, headY - 0.8 * u, 0, headY - 6 * u);
+    ctx.quadraticCurveTo(-5.1 * u, headY - 0.8 * u, -10.2 * u, headY - 6 * u);
+    ctx.quadraticCurveTo(-15.5 * u, headY - 1.5 * u, -20.6 * u, headY - 7 * u);
+    ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = outline;
     ctx.lineWidth = Math.max(1.2, 1.8 * u);
     ctx.stroke();
-    ctx.fillStyle = '#E9DCC3';
-    ctx.fillRect(-10 * u, -15 * u, 20 * u, 3.2 * u);
 
-    // Mini glowing lantern in front hand
-    ctx.fillStyle = '#F0B829';
+    // Glossy translucent highlight crescent & floating starlight inside umbrella
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
     ctx.beginPath();
-    ctx.arc(14 * u, -15 * u - armRaise * 6 * u, 4.2 * u, 0, Math.PI * 2);
+    ctx.ellipse(-7 * u, headY - 17 * u, 6.8 * u, 2.8 * u, -0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.beginPath();
+    ctx.arc(6.5 * u, headY - 19 * u, 1.9 * u, 0, Math.PI * 2);
+    ctx.arc(1.5 * u, headY - 13 * u, 1.4 * u, 0, Math.PI * 2);
+    ctx.arc(-11 * u, headY - 12 * u, 1.3 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tiny pearl trim dots along frilled brim
+    ctx.fillStyle = '#FFFCE8';
+    for (var pi = -2; pi <= 2; pi++) {
+      ctx.beginPath();
+      ctx.arc(pi * 7.2 * u, headY - 5.2 * u, 1.45 * u, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Aqua-pearl ribbon bow on right brim
+    ctx.fillStyle = '#7CECE8';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(0.9, 1.2 * u);
+    ctx.beginPath();
+    ctx.ellipse(15.5 * u, headY - 12 * u, 4.8 * u, 2.6 * u, 0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(12 * u, headY - 15.5 * u, 4.4 * u, 2.5 * u, -0.52, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FFF9DC';
+    ctx.beginPath();
+    ctx.arc(13.6 * u, headY - 13.6 * u, 2.3 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    drawChibiCheeks(ctx, -8.2 * u, 10.2 * u, headY + 6.0 * u, u, 'rgba(255, 134, 178, 0.56)');
+
+    // Idol-sparkle violet-to-cyan gradient eyes with cute lashes!
+    drawGemChibiEyes(ctx, -4.4 * u, 6.4 * u, headY + 1.8 * u, u, state, {
+      irisTop: '#56299E',
+      irisBot: '#7CF7F0',
+      outline: outline,
+      radius: 3.3,
+      style: 'lash'
+    });
+
+    drawChibiMouth(ctx, 1.0 * u, headY + 8.0 * u, u, state, outline, 'smile');
+
+    if (state === 'attack' || state === 'win') {
+      ctx.fillStyle = '#FFE885';
+      ctx.font = 'bold ' + Math.round(12 * u) + 'px sans-serif';
+      ctx.fillText('♪', 18 * u, headY - 21 * u - Math.abs(sway));
+    }
+  }
+
+  // ---- Stage 5 (Hard / Boss): Polished Chibi Storm Bird Garan (嵐鳥のガラン) ----
+  function drawChibiGaranBody(ctx, u, state, armRaise, t, reduced) {
+    var outline = '#12222E';
+    var flap = reduced ? 0 : Math.sin(t * 9.2) * 0.28;
+    var scarfWave = reduced ? 0 : Math.sin(t * 8.5) * 3.2 * u;
+
+    // Flowing royal-purple storm scarf tail behind body
+    var scarfTail = ctx.createLinearGradient(-8 * u, -24 * u, -24 * u, -14 * u);
+    scarfTail.addColorStop(0, '#A862E8');
+    scarfTail.addColorStop(1, '#58258F');
+    ctx.fillStyle = scarfTail;
+    ctx.beginPath();
+    ctx.moveTo(-8 * u, -23 * u);
+    ctx.quadraticCurveTo(-17 * u, -24 * u + scarfWave * 0.6, -24 * u, -17 * u + scarfWave);
+    ctx.lineTo(-19 * u, -11.5 * u + scarfWave);
+    ctx.quadraticCurveTo(-13 * u, -17 * u, -7 * u, -19 * u);
+    ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = outline;
     ctx.lineWidth = Math.max(1, 1.4 * u);
     ctx.stroke();
 
-    // Big chibi head
-    var headY = -37 * u;
-    ctx.fillStyle = '#EFCAA9';
+    // Golden bird feet
+    ctx.fillStyle = '#F2BD39';
+    ctx.beginPath();
+    ctx.ellipse(-6 * u, -2.8 * u, 5.4 * u, 3.1 * u, 0, 0, Math.PI * 2);
+    ctx.ellipse(6 * u, -2.8 * u, 5.4 * u, 3.1 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Layered storm-blue feathered torso with white chest tuft
+    var bodyGrad = ctx.createRadialGradient(-3 * u, -18 * u, 2 * u, 0, -14 * u, 15 * u);
+    bodyGrad.addColorStop(0, '#46748F');
+    bodyGrad.addColorStop(0.65, '#2A4D63');
+    bodyGrad.addColorStop(1, '#162C3B');
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, -14 * u, 13.2 * u, 11.2 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.8 * u);
+    ctx.stroke();
+
+    // Crisp silver-white chest feather chevron
+    ctx.fillStyle = '#E8F3F7';
+    ctx.beginPath();
+    ctx.moveTo(-5.5 * u, -20 * u);
+    ctx.lineTo(1.5 * u, -9.5 * u);
+    ctx.lineTo(8.5 * u, -20 * u);
+    ctx.closePath();
+    ctx.fill();
+
+    // Expressive layered wing flapping dynamically
+    ctx.save();
+    ctx.translate(10 * u, -17 * u);
+    ctx.rotate(-0.42 - armRaise * 1.15 + flap);
+    var wingGrad = ctx.createLinearGradient(0, -3 * u, 12 * u, 6 * u);
+    wingGrad.addColorStop(0, '#5A8FA8');
+    wingGrad.addColorStop(1, '#223E52');
+    ctx.fillStyle = wingGrad;
+    ctx.beginPath();
+    ctx.moveTo(-2 * u, -2 * u);
+    ctx.quadraticCurveTo(10 * u, -4 * u, 13.5 * u, 2 * u);
+    ctx.quadraticCurveTo(8 * u, 7 * u, -1 * u, 4 * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.1, 1.5 * u);
+    ctx.stroke();
+    ctx.restore();
+
+    // Purple collar scarf around neck
+    ctx.fillStyle = '#9D5AE0';
+    ctx.beginPath();
+    ctx.ellipse(0, -23 * u, 11.8 * u, 3.8 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1, 1.4 * u);
+    ctx.stroke();
+
+    // ---- Big Cool Chibi Storm Bird Head + Swept Silver-Blue Crest ----
+    var headY = -37.8 * u;
+
+    // Multi-layered spiky storm crest feathers
+    var crestGrad = ctx.createLinearGradient(0, headY - 29 * u, 0, headY - 6 * u);
+    crestGrad.addColorStop(0, '#8AD4EC');
+    crestGrad.addColorStop(0.5, '#3E6E87');
+    crestGrad.addColorStop(1, '#1E3A4D');
+    ctx.fillStyle = crestGrad;
+    ctx.beginPath();
+    ctx.moveTo(-12.5 * u, headY - 7 * u);
+    ctx.lineTo(-22 * u, headY - 25 * u);
+    ctx.lineTo(-5 * u, headY - 16 * u);
+    ctx.lineTo(2 * u, headY - 29 * u);
+    ctx.lineTo(10 * u, headY - 15 * u);
+    ctx.lineTo(20.5 * u, headY - 22 * u);
+    ctx.lineTo(14.5 * u, headY - 5 * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.1, 1.6 * u);
+    ctx.stroke();
+
+    // Pearl-white shaded owl/falcon head
+    var headGrad = ctx.createRadialGradient(-4 * u, headY - 4 * u, 2 * u, 0, headY + 2 * u, 18 * u);
+    headGrad.addColorStop(0, '#FFFFFF');
+    headGrad.addColorStop(0.72, '#E4EFF5');
+    headGrad.addColorStop(1, '#BCCDD6');
+    ctx.fillStyle = headGrad;
     ctx.beginPath();
     ctx.arc(0, headY, 16.8 * u, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = outline;
-    ctx.lineWidth = Math.max(1.2, 1.8 * u);
+    ctx.lineWidth = Math.max(1.3, 1.85 * u);
     ctx.stroke();
 
-    // Fluffy silver beard
-    ctx.fillStyle = '#E2E0D8';
+    // Cool swept dark storm eye-mask band
+    ctx.fillStyle = '#183244';
     ctx.beginPath();
-    ctx.arc(1 * u, headY + 6 * u, 14.2 * u, 0.08 * Math.PI, 0.92 * Math.PI);
+    ctx.moveTo(-16.2 * u, headY - 7.5 * u);
+    ctx.lineTo(16.2 * u, headY - 7.5 * u);
+    ctx.lineTo(15.5 * u, headY + 1.5 * u);
+    ctx.lineTo(0, headY + 3.2 * u);
+    ctx.lineTo(-15.5 * u, headY + 1.5 * u);
+    ctx.closePath();
     ctx.fill();
 
-    // Sailor cap + golden emblem
-    ctx.fillStyle = '#1D3C4E';
-    ctx.beginPath();
-    ctx.arc(0, headY - 7 * u, 17.2 * u, Math.PI, 2 * Math.PI);
-    ctx.fill();
-    ctx.fillStyle = '#122633';
-    ctx.fillRect(-18 * u, headY - 9.5 * u, 37 * u, 4.2 * u);
-    ctx.fillStyle = '#F0B829';
-    ctx.beginPath();
-    ctx.arc(2 * u, headY - 15 * u, 3.4 * u, 0, Math.PI * 2);
-    ctx.fill();
+    // Sharp golden-amber glowing rival eyes!
+    drawGemChibiEyes(ctx, -4.4 * u, 7.6 * u, headY - 2.6 * u, u * 0.94, state, {
+      irisTop: '#B55B0A',
+      irisBot: '#FFE96B',
+      outline: outline,
+      onDark: true,
+      radius: 3.1,
+      style: 'sharp',
+      browColor: '#9EDBF2'
+    });
 
-    drawGenericChibiFace(ctx, 1.5 * u, headY + 1 * u, u, state, outline);
-  }
-
-  // ---- Story Stage 2: Chibi Hermit-Crab Smith Goro (ヤドカリ鍛冶のゴロ) ----
-  function drawChibiGoroBody(ctx, u, state, armRaise, t, reduced) {
-    var outline = '#3A1912';
-    var hammerSwing = state === 'attack' ? -1.35 : (armRaise > 0 ? -0.9 : Math.sin(t * 5) * 0.12);
-
-    // Little crab legs
-    ctx.fillStyle = '#C94429';
+    // Glossy golden falcon beak
+    var beakGrad = ctx.createLinearGradient(-3 * u, headY + 2 * u, 10 * u, headY + 10 * u);
+    beakGrad.addColorStop(0, '#FFE478');
+    beakGrad.addColorStop(1, '#D98E16');
+    ctx.fillStyle = beakGrad;
     ctx.beginPath();
-    ctx.ellipse(-7 * u, -3 * u, 5.2 * u, 3.2 * u, -0.2, 0, Math.PI * 2);
-    ctx.ellipse(7 * u, -3 * u, 5.2 * u, 3.2 * u, 0.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Big spiral shell backpack behind torso
-    ctx.fillStyle = '#B87A4B';
-    ctx.beginPath();
-    ctx.ellipse(-9 * u, -16 * u, 13 * u, 11 * u, -0.35, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = Math.max(1.2, 1.7 * u);
-    ctx.stroke();
-    ctx.strokeStyle = '#6D3E1F';
-    ctx.lineWidth = Math.max(1, 1.5 * u);
-    ctx.beginPath();
-    ctx.arc(-11 * u, -16 * u, 6.2 * u, 0, Math.PI * 1.55);
-    ctx.stroke();
-
-    // Sturdy smith apron torso
-    ctx.fillStyle = '#E65C3E';
-    ctx.beginPath();
-    ctx.ellipse(1 * u, -14 * u, 12.5 * u, 11 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = Math.max(1.2, 1.8 * u);
-    ctx.stroke();
-
-    // Leather smith apron strap
-    ctx.fillStyle = '#4B3427';
-    ctx.fillRect(-7 * u, -19 * u, 15 * u, 11 * u);
-    ctx.fillStyle = '#F0B829';
-    ctx.fillRect(-7 * u, -14 * u, 15 * u, 2.5 * u);
-
-    // Front crab claw holding mini forge hammer
-    ctx.save();
-    ctx.translate(11 * u, -17 * u);
-    ctx.rotate(hammerSwing);
-    // Wooden handle
-    ctx.strokeStyle = '#7D5C43';
-    ctx.lineWidth = Math.max(1.8, 2.6 * u);
-    ctx.beginPath();
-    ctx.moveTo(0, 2 * u);
-    ctx.lineTo(10 * u, -12 * u);
-    ctx.stroke();
-    // Steel hammer head
-    ctx.fillStyle = '#9BAAB2';
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = Math.max(1, 1.4 * u);
-    ctx.beginPath();
-    roundedRectPath(ctx, 5 * u, -18 * u, 11 * u, 7 * u, 2 * u);
-    ctx.fill();
-    ctx.stroke();
-    // Red crab claw grip
-    ctx.fillStyle = '#E65C3E';
-    ctx.beginPath();
-    ctx.arc(2 * u, 0, 5.2 * u, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-
-    // ---- Big 2-head-tall Hermit Crab Head + Conch Helmet ----
-    var headY = -36.5 * u;
-    ctx.fillStyle = '#F07556';
-    ctx.beginPath();
-    ctx.ellipse(0, headY, 17.2 * u, 15.2 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = Math.max(1.2, 1.8 * u);
-    ctx.stroke();
-
-    // Warm face mask
-    ctx.fillStyle = '#FCE1C8';
-    ctx.beginPath();
-    ctx.ellipse(2 * u, headY + 2 * u, 13 * u, 10.5 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Spiral conch shell helmet on top!
-    ctx.fillStyle = '#D99B62';
-    ctx.beginPath();
-    ctx.arc(0, headY - 8 * u, 17.4 * u, Math.PI, 2 * Math.PI);
+    ctx.moveTo(-3.2 * u, headY + 2.2 * u);
+    ctx.lineTo(11.5 * u, headY + 4.4 * u);
+    ctx.lineTo(1.2 * u, headY + 10.8 * u);
     ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.1, 1.5 * u);
     ctx.stroke();
-    // Conch horn tip
-    ctx.fillStyle = '#F0C792';
-    ctx.beginPath();
-    ctx.moveTo(-6 * u, headY - 21 * u);
-    ctx.lineTo(1 * u, headY - 30 * u);
-    ctx.lineTo(8 * u, headY - 21 * u);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Golden headband rivet
-    ctx.fillStyle = '#F0B829';
-    ctx.fillRect(-17 * u, headY - 10 * u, 34 * u, 3.6 * u);
 
-    drawGenericChibiFace(ctx, 2 * u, headY + 1.5 * u, u, state, outline);
-
-    // Bold smith eyebrows
-    if (state === 'idle' || state === 'attack') {
-      ctx.strokeStyle = outline;
-      ctx.lineWidth = Math.max(1.5, 2.2 * u);
+    // Crackling lightning aura on attack!
+    if (state === 'attack' && !reduced) {
+      ctx.strokeStyle = '#9EFAFF';
+      ctx.lineWidth = Math.max(1.4, 2.0 * u);
       ctx.beginPath();
-      ctx.moveTo(-7 * u, headY - 4.5 * u);
-      ctx.lineTo(-1 * u, headY - 2.8 * u);
-      ctx.moveTo(11 * u, headY - 4.5 * u);
-      ctx.lineTo(5 * u, headY - 2.8 * u);
+      ctx.moveTo(14 * u, headY - 12 * u);
+      ctx.lineTo(19 * u, headY - 6 * u);
+      ctx.lineTo(15 * u, headY - 4 * u);
+      ctx.lineTo(22 * u, headY + 4 * u);
       ctx.stroke();
     }
-  }
-
-  // ---- Story Stage 4: Chibi Jellyfish Diva Lulu (クラゲ歌姫のルル) ----
-  function drawChibiLuluBody(ctx, u, state, armRaise, t, reduced) {
-    var outline = '#2E1E4E';
-    var sway = reduced ? 0 : Math.sin(t * 5.2) * 3.2 * u;
-
-    // Flowing luminous tentacle ribbons (floating gently above ground)
-    ctx.strokeStyle = '#9E78F0';
-    ctx.lineWidth = Math.max(2, 3.4 * u);
-    ctx.lineCap = 'round';
-    for (var ri = -1; ri <= 1; ri++) {
-      ctx.beginPath();
-      ctx.moveTo(ri * 6 * u, -10 * u);
-      ctx.quadraticCurveTo(ri * 8 * u + sway * 0.8, -5 * u, ri * 6 * u - sway, -1 * u);
-      ctx.stroke();
-    }
-
-    // Translucent frilly dress body
-    var dressGrad = ctx.createLinearGradient(0, -24 * u, 0, -6 * u);
-    dressGrad.addColorStop(0, '#B98EFF');
-    dressGrad.addColorStop(1, '#7CECE8');
-    ctx.fillStyle = dressGrad;
-    ctx.beginPath();
-    ctx.moveTo(-10 * u, -22 * u);
-    ctx.quadraticCurveTo(-14 * u, -10 * u, -11 * u, -6 * u);
-    ctx.quadraticCurveTo(0, -3 * u, 11 * u, -6 * u);
-    ctx.quadraticCurveTo(14 * u, -10 * u, 10 * u, -22 * u);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = Math.max(1.1, 1.6 * u);
-    ctx.stroke();
-
-    // Glowing pearl brooch
-    ctx.fillStyle = '#FFF7D6';
-    ctx.beginPath();
-    ctx.arc(1 * u, -17 * u, 3.2 * u, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Delicate arms + floating musical note on attack/win
-    ctx.fillStyle = '#EDE2FF';
-    ctx.beginPath();
-    ctx.ellipse(-11 * u, -16 * u - armRaise * 5 * u, 4 * u, 2.8 * u, 0.4, 0, Math.PI * 2);
-    ctx.ellipse(11 * u, -16 * u - armRaise * 6 * u, 4.2 * u, 2.8 * u, -0.4, 0, Math.PI * 2);
-    ctx.fill();
-
-    // ---- Big 2-head-tall Head + Translucent Glowing Jellyfish Bell Cap ----
-    var headY = -36 * u;
-    ctx.fillStyle = '#F7F1FF';
-    ctx.beginPath();
-    ctx.ellipse(0, headY + 1 * u, 15.8 * u, 14.5 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = Math.max(1.1, 1.6 * u);
-    ctx.stroke();
-
-    // Translucent pastel jellyfish dome umbrella cap
-    var bellGrad = ctx.createRadialGradient(-4 * u, headY - 16 * u, 2 * u, 0, headY - 10 * u, 22 * u);
-    bellGrad.addColorStop(0, '#E8FBFF');
-    bellGrad.addColorStop(0.55, '#B78CFF');
-    bellGrad.addColorStop(1, '#7952C9');
-    ctx.fillStyle = bellGrad;
-    ctx.beginPath();
-    ctx.arc(0, headY - 7 * u, 20 * u, Math.PI, 2 * Math.PI);
-    // Scalloped translucent frills along brim
-    ctx.quadraticCurveTo(15 * u, headY - 2 * u, 10 * u, headY - 6 * u);
-    ctx.quadraticCurveTo(5 * u, headY - 1 * u, 0, headY - 6 * u);
-    ctx.quadraticCurveTo(-5 * u, headY - 1 * u, -10 * u, headY - 6 * u);
-    ctx.quadraticCurveTo(-15 * u, headY - 2 * u, -20 * u, headY - 7 * u);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = Math.max(1.2, 1.7 * u);
-    ctx.stroke();
-
-    // Glowing starlight dots inside jellyfish cap
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.beginPath();
-    ctx.arc(-7 * u, headY - 17 * u, 2.2 * u, 0, Math.PI * 2);
-    ctx.arc(6 * u, headY - 19 * u, 1.8 * u, 0, Math.PI * 2);
-    ctx.arc(1 * u, headY - 13 * u, 1.4 * u, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Pearl bow on right brim
-    ctx.fillStyle = '#7CECE8';
-    ctx.beginPath();
-    ctx.ellipse(15 * u, headY - 12 * u, 4.5 * u, 2.5 * u, 0.4, 0, Math.PI * 2);
-    ctx.ellipse(12 * u, headY - 15 * u, 4.2 * u, 2.4 * u, -0.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#FFF9DC';
-    ctx.beginPath();
-    ctx.arc(13.5 * u, headY - 13.5 * u, 2.2 * u, 0, Math.PI * 2);
-    ctx.fill();
-
-    drawGenericChibiFace(ctx, 1 * u, headY + 2.5 * u, u, state, outline);
-
-    // Floating musical note aura when singing/attacking
-    if (state === 'attack' || state === 'win') {
-      ctx.fillStyle = '#FFE37A';
-      ctx.font = 'bold ' + Math.round(11 * u) + 'px sans-serif';
-      ctx.fillText('♪', 17 * u, headY - 20 * u - Math.abs(sway));
-    }
-  }
-
-  // ---- Opponent 3 (Hard): Chibi Storm Bird Garan (嵐鳥のガラン) ----
-  function drawChibiGaranBody(ctx, u, state, armRaise, t, reduced) {
-    var outline = '#162834';
-    var flap = reduced ? 0 : Math.sin(t * 9) * 0.25;
-
-    // Bird feet
-    ctx.fillStyle = '#F0B829';
-    ctx.beginPath();
-    ctx.ellipse(-6 * u, -2.8 * u, 5.2 * u, 3 * u, 0, 0, Math.PI * 2);
-    ctx.ellipse(6 * u, -2.8 * u, 5.2 * u, 3 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Chibi feathered body
-    ctx.fillStyle = '#2B495B';
-    ctx.beginPath();
-    ctx.ellipse(0, -14 * u, 13 * u, 11 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = Math.max(1.2, 1.8 * u);
-    ctx.stroke();
-
-    // Flapping wing
-    ctx.save();
-    ctx.translate(10 * u, -17 * u);
-    ctx.rotate(-0.4 - armRaise * 1.1 + flap);
-    ctx.fillStyle = '#3B647A';
-    ctx.beginPath();
-    ctx.ellipse(4 * u, 2 * u, 7.5 * u, 4.2 * u, 0.3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-
-    // Fluttering purple scarf
-    ctx.fillStyle = '#9352CA';
-    ctx.beginPath();
-    ctx.ellipse(0, -23 * u, 11.5 * u, 3.6 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Big chibi bird head
-    var headY = -37.5 * u;
-    // Spiky crest feathers
-    ctx.fillStyle = '#3B647A';
-    ctx.beginPath();
-    ctx.moveTo(-12 * u, headY - 8 * u);
-    ctx.lineTo(-20 * u, headY - 25 * u);
-    ctx.lineTo(-3 * u, headY - 15 * u);
-    ctx.lineTo(3 * u, headY - 27 * u);
-    ctx.lineTo(11 * u, headY - 14 * u);
-    ctx.lineTo(19 * u, headY - 21 * u);
-    ctx.lineTo(14 * u, headY - 5 * u);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = '#E4EFF2';
-    ctx.beginPath();
-    ctx.arc(0, headY, 16.5 * u, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = Math.max(1.2, 1.8 * u);
-    ctx.stroke();
-
-    // Dark storm eye mask
-    ctx.fillStyle = '#1E3949';
-    ctx.fillRect(-15.5 * u, headY - 6.5 * u, 31 * u, 7.8 * u);
-
-    // Expressive eyes on dark mask
-    drawPandaEyes(ctx, -4.5 * u, 7.5 * u, headY - 2.6 * u, u * 0.92, state);
-
-    // Sharp amber beak
-    ctx.fillStyle = '#F0B829';
-    ctx.beginPath();
-    ctx.moveTo(-3 * u, headY + 2 * u);
-    ctx.lineTo(10.5 * u, headY + 4 * u);
-    ctx.lineTo(1 * u, headY + 10.5 * u);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = Math.max(1, 1.4 * u);
-    ctx.stroke();
-  }
-
-  function drawGenericChibiFace(ctx, cx, cy, u, state, color) {
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.lineWidth = Math.max(1.3, 2 * u);
-    ctx.lineCap = 'round';
-
-    var lx = cx - 5.5 * u;
-    var rx = cx + 5.5 * u;
-    var ey = cy - 1 * u;
-
-    // Rosy cheeks
-    ctx.save();
-    ctx.fillStyle = 'rgba(248, 126, 136, 0.45)';
-    ctx.beginPath();
-    ctx.ellipse(lx - 4 * u, ey + 4.5 * u, 3 * u, 1.8 * u, 0, 0, Math.PI * 2);
-    ctx.ellipse(rx + 4 * u, ey + 4.5 * u, 3 * u, 1.8 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    if (state === 'damage') {
-      ctx.beginPath();
-      ctx.moveTo(lx - 2.6 * u, ey - 2 * u);
-      ctx.lineTo(lx + 2.2 * u, ey);
-      ctx.lineTo(lx - 2.6 * u, ey + 2 * u);
-      ctx.moveTo(rx + 2.6 * u, ey - 2 * u);
-      ctx.lineTo(rx - 2.2 * u, ey);
-      ctx.lineTo(rx + 2.6 * u, ey + 2 * u);
-      ctx.stroke();
-    } else if (state === 'win') {
-      ctx.beginPath();
-      ctx.arc(lx, ey + 1 * u, 2.8 * u, Math.PI, 2 * Math.PI);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(rx, ey + 1 * u, 2.8 * u, Math.PI, 2 * Math.PI);
-      ctx.stroke();
-    } else if (state === 'lose') {
-      ctx.beginPath();
-      ctx.moveTo(lx - 2.2 * u, ey - 2 * u);
-      ctx.lineTo(lx + 2.2 * u, ey + 2 * u);
-      ctx.moveTo(lx + 2.2 * u, ey - 2 * u);
-      ctx.lineTo(lx - 2.2 * u, ey + 2 * u);
-      ctx.moveTo(rx - 2.2 * u, ey - 2 * u);
-      ctx.lineTo(rx + 2.2 * u, ey + 2 * u);
-      ctx.moveTo(rx + 2.2 * u, ey - 2 * u);
-      ctx.lineTo(rx - 2.2 * u, ey + 2 * u);
-      ctx.stroke();
-    } else if (state === 'pinch') {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(lx, ey, 3.2 * u, 0, Math.PI * 2);
-      ctx.arc(rx, ey, 3.2 * u, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(lx, ey, 1.3 * u, 0, Math.PI * 2);
-      ctx.arc(rx, ey, 1.3 * u, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      ctx.beginPath();
-      ctx.arc(lx, ey, 2.4 * u, 0, Math.PI * 2);
-      ctx.arc(rx, ey, 2.4 * u, 0, Math.PI * 2);
-      ctx.fill();
-      if (state === 'attack') {
-        ctx.beginPath();
-        ctx.moveTo(lx - 3.5 * u, ey - 5.5 * u);
-        ctx.lineTo(lx + 3 * u, ey - 3.5 * u);
-        ctx.moveTo(rx + 3.5 * u, ey - 5.5 * u);
-        ctx.lineTo(rx - 3 * u, ey - 3.5 * u);
-        ctx.stroke();
-      }
-    }
-
-    // Mouth
-    var my = cy + 6.5 * u;
-    ctx.beginPath();
-    if (state === 'damage') {
-      ctx.moveTo(cx - 3.5 * u, my + 1 * u);
-      ctx.quadraticCurveTo(cx, my - 2.2 * u, cx + 3.5 * u, my + 1 * u);
-    } else if (state === 'win') {
-      ctx.arc(cx, my - 1 * u, 3.8 * u, 0.1 * Math.PI, 0.9 * Math.PI);
-    } else if (state === 'pinch') {
-      ctx.arc(cx, my + 0.5 * u, 2.3 * u, 0, Math.PI * 2);
-    } else if (state === 'lose') {
-      ctx.arc(cx, my + 3 * u, 3.2 * u, 1.15 * Math.PI, 1.85 * Math.PI);
-    } else {
-      ctx.arc(cx, my - 1 * u, 3 * u, 0.15 * Math.PI, 0.85 * Math.PI);
-    }
-    ctx.stroke();
   }
 
   // Draw the live center Puzzle-Fighter-style chibi arena (Supports all 6 characters + stage themes!)

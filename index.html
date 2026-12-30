@@ -321,15 +321,16 @@
         <div class="center-column">
           <div class="stage-wrap">
             <canvas id="battle-stage" class="battle-stage-canvas" width="212" height="114" aria-label="二頭身ミニ対戦ステージ"></canvas>
-            <div class="stage-score-row">
-              <span id="p1-wins" class="wins-dots" aria-label="自分の本数">○○</span>
-              <span class="vs-mark">VS</span>
-              <span id="p2-wins" class="wins-dots" aria-label="相手の本数">○○</span>
+            <div class="stage-status-strip">
+              <div class="stage-score-row">
+                <span id="p1-wins" class="wins-dots" aria-label="自分の本数">○○</span>
+                <span class="vs-mark">VS</span>
+                <span id="p2-wins" class="wins-dots" aria-label="相手の本数">○○</span>
+              </div>
+              <div id="attack-notice" class="attack-notice is-calm" role="status" aria-live="polite">
+                波おだやか
+              </div>
             </div>
-          </div>
-
-          <div id="attack-notice" class="attack-notice is-calm" role="status" aria-live="polite">
-            波おだやか
           </div>
 
           <dl class="controls-guide">

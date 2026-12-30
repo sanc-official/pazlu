@@ -237,7 +237,7 @@
         }
 
         var deltaX = px - pointerDrag.anchorPx;
-        var threshold = pointerDrag.movedCount === 0 ? cellSize * 0.28 : cellSize * 0.70;
+        var threshold = pointerDrag.movedCount === 0 ? cellSize * 0.24 : cellSize * 0.68;
 
         if (deltaX >= threshold && pointerDrag.col < CONFIG.COLS - 1) {
           enqueueTouchSwap(pointerDrag.col, pointerDrag.row);
