@@ -19,8 +19,15 @@
         rings: [],
         popAnims: [],
         popups: [],
+        swapTrails: [],
+        tideOrbs: [],
         prevFalling: {},
-        landingBounce: {}
+        landingBounce: {},
+        microShake: 0,
+        prismFlash: 0,
+        cursorVisX: null,
+        cursorVisY: null,
+        glintClock: 0
       };
       fxMap.set(canvas, fx);
     }
@@ -356,24 +363,28 @@
       ctx.fill();
     }
 
-    if (opts.flashing) {
-      // Smooth glossy diagonal sheen sweep across the gem during anticipation charge
-      if (opts.sheenProgress !== undefined && opts.sheenProgress >= 0 && opts.sheenProgress <= 1) {
+    if (opts.flashing || (opts.ambientSheen !== undefined && opts.ambientSheen >= 0 && opts.ambientSheen <= 1)) {
+      // Smooth glossy diagonal sheen sweep across the gem
+      var sp = opts.flashing ? opts.sheenProgress : opts.ambientSheen;
+      if (sp !== undefined && sp >= 0 && sp <= 1) {
         ctx.save();
         tracePoly(ctx, outer);
         ctx.clip();
-        var sweepX = x + (opts.sheenProgress * 1.8 - 0.4) * size;
+        var sweepX = x + (sp * 1.8 - 0.4) * size;
         var sheenGrad = ctx.createLinearGradient(sweepX - size * 0.28, y, sweepX + size * 0.28, y + size);
+        var peakA = opts.flashing ? 0.78 : 0.36;
         sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
-        sheenGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.72)');
+        sheenGrad.addColorStop(0.5, 'rgba(255, 255, 255, ' + peakA + ')');
         sheenGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
         ctx.fillStyle = sheenGrad;
         ctx.fillRect(x, y, size, size);
         ctx.restore();
       }
-      tracePoly(ctx, outer);
-      ctx.fillStyle = 'rgba(255, 255, 245, ' + (opts.flashAlpha !== undefined ? opts.flashAlpha : 0.42) + ')';
-      ctx.fill();
+      if (opts.flashing) {
+        tracePoly(ctx, outer);
+        ctx.fillStyle = 'rgba(255, 255, 245, ' + (opts.flashAlpha !== undefined ? opts.flashAlpha : 0.42) + ')';
+        ctx.fill();
+      }
     }
 
     if (opts.seaweed) {
@@ -437,11 +448,65 @@
 
     for (var i = 0; i < events.length; i++) {
       var ev = events[i];
-      if (ev.type === 'pop') {
+      if (!reduced && ev.type === 'swapStart') {
+        var swX = m.originX + (ev.x + 1) * m.cellSize;
+        var swY = m.originY + (ev.y + 0.5) * m.cellSize - (m.risePx || 0);
+        fx.swapTrails.push({
+          x: swX,
+          y: swY,
+          w: m.cellSize * 1.8,
+          h: m.cellSize * 0.56,
+          age: 0,
+          duration: 10
+        });
+      } else if (!reduced && ev.type === 'land') {
+        fx.landingBounce[ev.r + ',' + ev.c] = 10;
+        if (fx.particles.length < 220) {
+          var lx = m.originX + (ev.c + 0.5) * m.cellSize;
+          var ly = m.originY + (ev.r + 0.94) * m.cellSize - (m.risePx || 0);
+          for (var ld = -1; ld <= 1; ld += 2) {
+            fx.particles.push({
+              kind: 'sparkle',
+              x: lx + ld * m.cellSize * 0.22,
+              y: ly,
+              vx: ld * (0.65 * (m.cellSize / 38)),
+              vy: -0.45 * (m.cellSize / 38),
+              drag: 0.90,
+              gravity: 0.04,
+              size: Math.max(1.8, m.cellSize * 0.075),
+              color: '#FFF3C4',
+              age: 0,
+              duration: 12,
+              phase: ld
+            });
+          }
+        }
+      } else if (ev.type === 'pop') {
         var g = GLASS[ev.typeId] || GLASS[0];
         var px = m.originX + (ev.c + 0.5) * m.cellSize;
         var py = m.originY + (ev.r + 0.5) * m.cellSize - (m.risePx || 0);
-        var chainBoost = 1 + Math.min(4, Math.max(0, (ev.chain || 1) - 1)) * 0.14;
+        var chainBoost = 1 + Math.min(4, Math.max(0, (ev.chain || 1) - 1)) * 0.16;
+
+        if (!reduced) {
+          fx.microShake = Math.max(fx.microShake, Math.min(5.5, 1.4 + (ev.chain || 1) * 0.95));
+          if ((ev.chain || 1) >= 3) {
+            fx.prismFlash = Math.max(fx.prismFlash, 14);
+          }
+          // Luminous tide orb arcing down to the tide gauge bar
+          if (board.tideTimer === 0 && fx.tideOrbs.length < 36) {
+            fx.tideOrbs.push({
+              x0: px,
+              y0: py,
+              cx: px + (((ev.c % 2) === 0 ? -1 : 1) * m.cellSize * 1.1),
+              cy: py - m.cellSize * 0.9,
+              x1: m.originX + m.boardW * 0.5,
+              y1: m.originY + m.boardH + m.cellSize * 0.65,
+              color: g.light,
+              age: 0,
+              duration: 24 + (ev.index % 4) * 3
+            });
+          }
+        }
 
         // 1. Smooth stone swell-and-fade burst (eliminates abrupt 1-frame disappearance!)
         fx.popAnims.push({
@@ -453,7 +518,7 @@
           light: g.light,
           glow: g.glow,
           age: 0,
-          duration: reduced ? 10 : 12,
+          duration: reduced ? 10 : 13,
           chainBoost: chainBoost
         });
 
@@ -461,62 +526,72 @@
         fx.rings.push({
           x: px,
           y: py,
-          startR: m.cellSize * 0.22,
-          endR: m.cellSize * 1.18 * chainBoost,
+          startR: m.cellSize * 0.20,
+          endR: m.cellSize * 1.26 * chainBoost,
           color: ev.chain >= 2 ? '#FFE993' : g.light,
           glowColor: g.glow,
           age: 0,
-          duration: reduced ? 12 : 18,
+          duration: reduced ? 12 : 20,
           showStar: !reduced
         });
 
         // 3. Multi-layered faceted crystal shards + luminous sparkling motes
-        if (!reduced && fx.particles.length < 220) {
-          var shardCount = ev.chain >= 2 ? 12 : 10;
+        if (!reduced && fx.particles.length < 240) {
+          var shardCount = ev.chain >= 2 ? 14 : 11;
           var seedAngle = (ev.r * 1.37 + ev.c * 2.13 + ev.index * 0.91);
           for (var p = 0; p < shardCount; p++) {
             var ang = seedAngle + (p / shardCount) * Math.PI * 2 + ((p % 3) - 1) * 0.16;
-            var spd = (2.1 + (p % 4) * 0.85) * (m.cellSize / 38) * chainBoost;
+            var spd = (2.3 + (p % 4) * 0.92) * (m.cellSize / 38) * chainBoost;
             fx.particles.push({
               kind: 'shard',
               x: px + Math.cos(ang) * m.cellSize * 0.14,
               y: py + Math.sin(ang) * m.cellSize * 0.14,
               vx: Math.cos(ang) * spd,
-              vy: Math.sin(ang) * spd - (0.85 + (p % 3) * 0.35),
+              vy: Math.sin(ang) * spd - (0.95 + (p % 3) * 0.35),
               drag: 0.92,
               gravity: 0.11,
-              size: Math.max(2.6, m.cellSize * (0.14 + (p % 3) * 0.045)),
+              size: Math.max(2.6, m.cellSize * (0.14 + (p % 3) * 0.048)),
               aspect: 0.45 + (p % 3) * 0.2,
               color: p % 3 === 0 ? g.light : (p % 3 === 1 ? g.color : g.glow),
               rim: g.glow,
               age: 0,
-              duration: 20 + (p % 5) * 3,
+              duration: 21 + (p % 5) * 3,
               rot: ang,
-              vrot: ((p % 2 === 0 ? 1 : -1) * (0.12 + (p % 4) * 0.055))
+              vrot: ((p % 2 === 0 ? 1 : -1) * (0.13 + (p % 4) * 0.06))
             });
           }
 
           // Floating sparkling crystal dust motes (additive glow!)
-          var moteCount = ev.chain >= 2 ? 8 : 6;
+          var moteCount = ev.chain >= 2 ? 9 : 7;
           for (var d = 0; d < moteCount; d++) {
             var mang = seedAngle * 1.7 + (d / moteCount) * Math.PI * 2;
-            var mspd = (0.7 + (d % 3) * 0.55) * (m.cellSize / 38);
+            var mspd = (0.75 + (d % 3) * 0.58) * (m.cellSize / 38);
             fx.particles.push({
               kind: 'sparkle',
               x: px + Math.cos(mang) * m.cellSize * 0.24,
               y: py + Math.sin(mang) * m.cellSize * 0.24,
               vx: Math.cos(mang) * mspd,
-              vy: Math.sin(mang) * mspd - 0.55,
+              vy: Math.sin(mang) * mspd - 0.6,
               drag: 0.95,
-              gravity: -0.015,
-              size: Math.max(2.2, m.cellSize * (0.1 + (d % 2) * 0.05)),
+              gravity: -0.018,
+              size: Math.max(2.2, m.cellSize * (0.105 + (d % 2) * 0.05)),
               color: d % 2 === 0 ? '#FFFFFF' : (ev.chain >= 2 ? '#FFE37A' : g.light),
               age: 0,
-              duration: 22 + (d % 4) * 4,
+              duration: 24 + (d % 4) * 4,
               phase: d * 1.1
             });
           }
         }
+      } else if (!reduced && ev.type === 'offset') {
+        fx.popups.push({
+          text: '相殺!!',
+          x: m.originX + m.cellSize * COLS * 0.5,
+          y: m.originY + m.cellSize * 2.8,
+          color: '#7CF7EF',
+          life: 36,
+          maxLife: 36,
+          scaleBoost: 1.1
+        });
       } else if (!reduced && ev.type === 'seaweedUnwrap') {
         var sx = m.originX + (ev.c + 0.5) * m.cellSize;
         var sy = m.originY + (ev.r + 0.5) * m.cellSize - (m.risePx || 0);
@@ -586,6 +661,14 @@
 
   function stepFx(fx, dtScale) {
     var ds = (dtScale > 0 && dtScale < 2.5) ? dtScale : 1;
+    fx.glintClock = (fx.glintClock || 0) + ds;
+
+    if (fx.microShake > 0) {
+      fx.microShake = Math.max(0, fx.microShake - 0.35 * ds);
+    }
+    if (fx.prismFlash > 0) {
+      fx.prismFlash = Math.max(0, fx.prismFlash - ds);
+    }
 
     // Decay soft landing bounces smoothly across any refresh rate (60Hz / 120Hz)
     for (var bKey in fx.landingBounce) {
@@ -596,6 +679,22 @@
         }
       }
     }
+
+    var nextTrails = [];
+    for (var ti = 0; ti < fx.swapTrails.length; ti++) {
+      var tr = fx.swapTrails[ti];
+      tr.age += ds;
+      if (tr.age < tr.duration) nextTrails.push(tr);
+    }
+    fx.swapTrails = nextTrails;
+
+    var nextOrbs = [];
+    for (var oi = 0; oi < fx.tideOrbs.length; oi++) {
+      var ob = fx.tideOrbs[oi];
+      ob.age += ds;
+      if (ob.age < ob.duration) nextOrbs.push(ob);
+    }
+    fx.tideOrbs = nextOrbs;
 
     var nextAnims = [];
     for (var ai = 0; ai < fx.popAnims.length; ai++) {
@@ -670,11 +769,17 @@
     var originX = (cssW - boardW) * 0.5;
     var originY = (cssH - (boardH + nextRowH)) * 0.5;
 
+    var fx = getFx(canvas);
     var shakeX = 0;
+    var shakeY = 0;
     if (!reduced && (board.swellShakeTimer > 0 || board.damageTimer > 28)) {
       var mag = board.swellShakeTimer > 0 ? (isCompact ? 2 : 4.5) : (isCompact ? 1.5 : 3);
       var tShake = board.swellShakeTimer > 0 ? board.swellShakeTimer : board.damageTimer;
       shakeX = Math.sin(tShake * 1.6) * mag;
+    }
+    if (!reduced && !isCompact && fx.microShake > 0.1) {
+      shakeX += Math.sin(fx.glintClock * 2.9) * fx.microShake * 0.55;
+      shakeY += Math.cos(fx.glintClock * 3.3) * fx.microShake * 0.4;
     }
 
     ctx.clearRect(0, 0, cssW, cssH);
@@ -759,7 +864,30 @@
       ? board.riseProgress * cellSize
       : 0;
 
-    var fx = getFx(canvas);
+    // Subtle swap motion-blur glow trail behind actively swapping pair
+    if (!reduced && !isCompact && fx.swapTrails.length > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (var sti = 0; sti < fx.swapTrails.length; sti++) {
+        var str = fx.swapTrails[sti];
+        var stp = str.age / str.duration;
+        ctx.globalAlpha = (1 - stp) * 0.32;
+        var stGrad = ctx.createRadialGradient(str.x + shakeX, str.y + shakeY, 1, str.x + shakeX, str.y + shakeY, str.w * 0.52);
+        stGrad.addColorStop(0, '#FFF8D6');
+        stGrad.addColorStop(0.55, 'rgba(111, 211, 206, 0.5)');
+        stGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = stGrad;
+        ctx.beginPath();
+        ctx.ellipse(str.x + shakeX, str.y + shakeY, str.w * 0.54, str.h * 0.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Periodic ambient gem sparkle index (makes the jewel board feel alive!)
+    var glintCycle = Math.floor((fx.glintClock || 0) / 52);
+    var glintPhase = ((fx.glintClock || 0) % 52) / 22; // 0..1 active window, >1 resting
+    var glintTarget = ((glintCycle * 29 + 11) % (ROWS * COLS));
 
     for (var r = 0; r < ROWS; r++) {
       for (var c = 0; c < COLS; c++) {
@@ -767,31 +895,46 @@
         if (!cell || cell.popped) continue;
 
         var px = originX + shakeX + c * cellSize;
-        var py = originY + r * cellSize - risePx;
+        var py = originY + shakeY + r * cellSize - risePx;
         var scaleX = 1;
         var scaleY = 1;
+        var ambientSheen;
 
-        // Smooth cubic-eased swap motion with subtle lift arc
+        if (!reduced && !isCompact && cell.state === 'idle' && !cell.seaweed && glintPhase <= 1) {
+          var cellIdx = r * COLS + c;
+          if (cellIdx === glintTarget || cellIdx === ((glintTarget + 37) % (ROWS * COLS))) {
+            ambientSheen = glintPhase;
+          }
+        }
+
+        // Smooth cubic-eased pseudo-3D swap motion with tactile front/back arc
         if (cell.state === 'swapping' && cell.swapDir !== 0) {
           var rawP = 1 - (cell.timer / CONFIG.SWAP_TICKS);
           var easedP = easeOutCubic(rawP);
           px += cell.swapDir * easedP * cellSize;
           if (!reduced) {
             var arc = Math.sin(rawP * Math.PI);
-            py -= arc * cellSize * 0.05;
-            scaleX = 1 + arc * 0.04;
-            scaleY = 1 + arc * 0.04;
+            var depthSign = cell.swapDir > 0 ? 1 : -1;
+            py -= arc * cellSize * (depthSign > 0 ? 0.08 : -0.02);
+            scaleX = 1 + arc * (depthSign > 0 ? 0.08 : -0.04);
+            scaleY = 1 + arc * (depthSign > 0 ? 0.06 : -0.04);
           }
+        }
+
+        // Subtle falling stretch for crisp kinetic momentum
+        if (!reduced && cell.state === 'falling') {
+          scaleX *= 0.94;
+          scaleY *= 1.07;
         }
 
         // Soft landing squash-and-stretch right after falling settles
         var bRem = fx.landingBounce[r + ',' + c];
         if (!reduced && bRem && cell.state === 'idle') {
-          var bp = 1 - (bRem / 9);
+          var bp = 1 - (bRem / 10);
           var damp = Math.sin(bp * Math.PI) * (1 - bp);
-          scaleX *= 1 + damp * 0.14;
-          scaleY *= 1 - damp * 0.13;
-          py += damp * cellSize * 0.06;
+          scaleX *= 1 + damp * 0.16;
+          scaleY *= 1 - damp * 0.15;
+          py += damp * cellSize * 0.07;
         }
 
         var flashing = cell.state === 'matching' || cell.state === 'clearing';
@@ -841,6 +984,7 @@
             flashing: flashing,
             flashAlpha: flashAlpha,
             sheenProgress: sheenProgress,
+            ambientSheen: ambientSheen,
             popped: false
           });
           ctx.restore();
@@ -850,6 +994,7 @@
             flashing: flashing,
             flashAlpha: flashAlpha,
             sheenProgress: sheenProgress,
+            ambientSheen: ambientSheen,
             popped: false
           });
         }
@@ -1039,9 +1184,52 @@
       }
     }
 
+    // Brief rainbow prism rim glow on 3+ chains
+    if (!reduced && !isCompact && fx.prismFlash > 0) {
+      var pfA = (fx.prismFlash / 14) * 0.35;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 236, 150, ' + pfA.toFixed(2) + ')';
+      ctx.lineWidth = 5;
+      ctx.strokeRect(originX + shakeX + 2, originY + 2, boardW - 4, boardH - 4);
+      ctx.restore();
+    }
+
+    // 4. Luminous tide orbs streaming into the tide gauge
+    if (!reduced && !isCompact && fx.tideOrbs.length > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (var toi = 0; toi < fx.tideOrbs.length; toi++) {
+        var ob = fx.tideOrbs[toi];
+        var ot = easeOutQuad(ob.age / ob.duration);
+        var inv = 1 - ot;
+        var ox = inv * inv * ob.x0 + 2 * inv * ot * ob.cx + ot * ot * ob.x1 + shakeX;
+        var oy = inv * inv * ob.y0 + 2 * inv * ot * ob.cy + ot * ot * ob.y1;
+        var oRad = Math.max(2.2, cellSize * 0.14 * (1 - ot * 0.45));
+        ctx.globalAlpha = Math.min(1, (1 - ot) * 1.45);
+        ctx.fillStyle = ob.color;
+        ctx.beginPath();
+        ctx.arc(ox, oy, oRad, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(ox, oy, oRad * 0.48, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     if (showCursor && !board.lost) {
-      var curX = originX + shakeX + board.cursorX * cellSize;
-      var curY = originY + board.cursorY * cellSize - risePx;
+      // Smooth micro-interpolated cursor tracking (eliminates robotic teleport feel)
+      if (fx.cursorVisX === null || reduced || Math.abs(fx.cursorVisX - board.cursorX) > 3.5 || Math.abs(fx.cursorVisY - board.cursorY) > 3.5) {
+        fx.cursorVisX = board.cursorX;
+        fx.cursorVisY = board.cursorY;
+      } else {
+        var lerpK = Math.min(1, 0.48 * (options.dtScale || 1));
+        fx.cursorVisX += (board.cursorX - fx.cursorVisX) * lerpK;
+        fx.cursorVisY += (board.cursorY - fx.cursorVisY) * lerpK;
+      }
+      var curX = originX + shakeX + fx.cursorVisX * cellSize;
+      var curY = originY + shakeY + fx.cursorVisY * cellSize - risePx;
       var curW = cellSize * 2;
       var curH = cellSize;
 
@@ -1051,45 +1239,49 @@
         var tx = originX + shakeX + (tf.col + 0.5) * cellSize;
         var ty = originY + (tf.row + 0.5) * cellSize - risePx;
         ctx.save();
-        ctx.fillStyle = 'rgba(255, 245, 194, 0.22)';
+        ctx.fillStyle = 'rgba(255, 245, 194, 0.24)';
         ctx.beginPath();
         ctx.arc(tx, ty, cellSize * 0.62, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
 
-      // Dark halo for contrast on white Diamond stones
+      var breathe = reduced ? 0 : Math.sin((fx.glintClock || 0) * 0.14) * 1.1;
+      var cx0 = curX + 1.5 - breathe * 0.5;
+      var cy0 = curY + 1.5 - breathe * 0.5;
+      var cw = curW - 3 + breathe;
+      var ch = curH - 3 + breathe;
+
+      // Crisp dark halo + bright corner brackets so stones inside stay 100% legible
       ctx.strokeStyle = 'rgba(8, 16, 24, 0.85)';
       ctx.lineWidth = isCompact ? 3.5 : 5;
-      ctx.strokeRect(curX + 1.5, curY + 1.5, curW - 3, curH - 3);
+      ctx.strokeRect(cx0, cy0, cw, ch);
 
-      // Bright arcade gold-ivory cursor frame
       ctx.strokeStyle = '#FFF5C2';
       ctx.lineWidth = isCompact ? 2 : 3;
-      ctx.strokeRect(curX + 1.5, curY + 1.5, curW - 3, curH - 3);
+      ctx.strokeRect(cx0, cy0, cw, ch);
 
       // Center swap indicator notches + subtle left/right drag chevrons on touch viewports
       if (!isCompact) {
         var midX = curX + cellSize;
         ctx.fillStyle = '#FFE37A';
-        ctx.fillRect(midX - 2, curY - 1, 4, 5);
-        ctx.fillRect(midX - 2, curY + curH - 4, 4, 5);
+        ctx.fillRect(midX - 2.2, cy0 - 1, 4.4, 5.5);
+        ctx.fillRect(midX - 2.2, cy0 + ch - 4.5, 4.4, 5.5);
 
         if (options.showSwipeHints) {
           var cyMid = curY + curH * 0.5;
-          ctx.fillStyle = 'rgba(255, 245, 194, 0.82)';
-          // Tiny swap arrows on outer cursor edges
+          ctx.fillStyle = 'rgba(255, 245, 194, 0.85)';
           ctx.beginPath();
-          ctx.moveTo(curX - 6, cyMid);
-          ctx.lineTo(curX - 1, cyMid - 4);
-          ctx.lineTo(curX - 1, cyMid + 4);
+          ctx.moveTo(cx0 - 6, cyMid);
+          ctx.lineTo(cx0 - 1, cyMid - 4.2);
+          ctx.lineTo(cx0 - 1, cyMid + 4.2);
           ctx.closePath();
           ctx.fill();
 
           ctx.beginPath();
-          ctx.moveTo(curX + curW + 6, cyMid);
-          ctx.lineTo(curX + curW + 1, cyMid - 4);
-          ctx.lineTo(curX + curW + 1, cyMid + 4);
+          ctx.moveTo(cx0 + cw + 6, cyMid);
+          ctx.lineTo(cx0 + cw + 1, cyMid - 4.2);
+          ctx.lineTo(cx0 + cw + 1, cyMid + 4.2);
           ctx.closePath();
           ctx.fill();
         }
@@ -1099,16 +1291,22 @@
     if (!isCompact) {
       for (var ci = 0; ci < fx.popups.length; ci++) {
         var pop = fx.popups[ci];
+        var popProgress = 1 - (pop.life / pop.maxLife);
+        var popScale = reduced
+          ? 1
+          : (popProgress < 0.22 ? easeOutBack(popProgress / 0.22) : 1.0) * (pop.scaleBoost || 1);
         ctx.save();
-        ctx.globalAlpha = Math.min(1, (pop.life / pop.maxLife) * 1.4);
-        ctx.font = '900 18px "Hiragino Sans", "Noto Sans JP", sans-serif';
+        ctx.translate(pop.x, pop.y);
+        ctx.scale(popScale, popScale);
+        ctx.globalAlpha = Math.min(1, (pop.life / pop.maxLife) * 1.5);
+        ctx.font = '900 19px "Hiragino Sans", "Noto Sans JP", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = 'rgba(8, 18, 26, 0.9)';
-        ctx.strokeText(pop.text, pop.x, pop.y);
+        ctx.lineWidth = 4.5;
+        ctx.strokeStyle = 'rgba(8, 18, 26, 0.92)';
+        ctx.strokeText(pop.text, 0, 0);
         ctx.fillStyle = pop.color;
-        ctx.fillText(pop.text, pop.x, pop.y);
+        ctx.fillText(pop.text, 0, 0);
         ctx.restore();
       }
     }
@@ -1311,10 +1509,14 @@
 
     if (charId === 'nagi') {
       drawChibiPandaBody(ctx, u, state, armRaise, t, reduced);
-    } else if (charId === 'easy') {
+    } else if (charId === 'easy' || charId === 'moro') {
       drawChibiMoroBody(ctx, u, state, armRaise, t, reduced);
-    } else if (charId === 'normal') {
+    } else if (charId === 'goro') {
+      drawChibiGoroBody(ctx, u, state, armRaise, t, reduced);
+    } else if (charId === 'normal' || charId === 'hakuto') {
       drawChibiHakutoBody(ctx, u, state, armRaise, t, reduced);
+    } else if (charId === 'lulu') {
+      drawChibiLuluBody(ctx, u, state, armRaise, t, reduced);
     } else {
       drawChibiGaranBody(ctx, u, state, armRaise, t, reduced);
     }
@@ -1695,6 +1897,229 @@
     drawGenericChibiFace(ctx, 1.5 * u, headY + 1 * u, u, state, outline);
   }
 
+  // ---- Story Stage 2: Chibi Hermit-Crab Smith Goro (ヤドカリ鍛冶のゴロ) ----
+  function drawChibiGoroBody(ctx, u, state, armRaise, t, reduced) {
+    var outline = '#3A1912';
+    var hammerSwing = state === 'attack' ? -1.35 : (armRaise > 0 ? -0.9 : Math.sin(t * 5) * 0.12);
+
+    // Little crab legs
+    ctx.fillStyle = '#C94429';
+    ctx.beginPath();
+    ctx.ellipse(-7 * u, -3 * u, 5.2 * u, 3.2 * u, -0.2, 0, Math.PI * 2);
+    ctx.ellipse(7 * u, -3 * u, 5.2 * u, 3.2 * u, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Big spiral shell backpack behind torso
+    ctx.fillStyle = '#B87A4B';
+    ctx.beginPath();
+    ctx.ellipse(-9 * u, -16 * u, 13 * u, 11 * u, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.7 * u);
+    ctx.stroke();
+    ctx.strokeStyle = '#6D3E1F';
+    ctx.lineWidth = Math.max(1, 1.5 * u);
+    ctx.beginPath();
+    ctx.arc(-11 * u, -16 * u, 6.2 * u, 0, Math.PI * 1.55);
+    ctx.stroke();
+
+    // Sturdy smith apron torso
+    ctx.fillStyle = '#E65C3E';
+    ctx.beginPath();
+    ctx.ellipse(1 * u, -14 * u, 12.5 * u, 11 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.8 * u);
+    ctx.stroke();
+
+    // Leather smith apron strap
+    ctx.fillStyle = '#4B3427';
+    ctx.fillRect(-7 * u, -19 * u, 15 * u, 11 * u);
+    ctx.fillStyle = '#F0B829';
+    ctx.fillRect(-7 * u, -14 * u, 15 * u, 2.5 * u);
+
+    // Front crab claw holding mini forge hammer
+    ctx.save();
+    ctx.translate(11 * u, -17 * u);
+    ctx.rotate(hammerSwing);
+    // Wooden handle
+    ctx.strokeStyle = '#7D5C43';
+    ctx.lineWidth = Math.max(1.8, 2.6 * u);
+    ctx.beginPath();
+    ctx.moveTo(0, 2 * u);
+    ctx.lineTo(10 * u, -12 * u);
+    ctx.stroke();
+    // Steel hammer head
+    ctx.fillStyle = '#9BAAB2';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1, 1.4 * u);
+    ctx.beginPath();
+    roundedRectPath(ctx, 5 * u, -18 * u, 11 * u, 7 * u, 2 * u);
+    ctx.fill();
+    ctx.stroke();
+    // Red crab claw grip
+    ctx.fillStyle = '#E65C3E';
+    ctx.beginPath();
+    ctx.arc(2 * u, 0, 5.2 * u, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // ---- Big 2-head-tall Hermit Crab Head + Conch Helmet ----
+    var headY = -36.5 * u;
+    ctx.fillStyle = '#F07556';
+    ctx.beginPath();
+    ctx.ellipse(0, headY, 17.2 * u, 15.2 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.8 * u);
+    ctx.stroke();
+
+    // Warm face mask
+    ctx.fillStyle = '#FCE1C8';
+    ctx.beginPath();
+    ctx.ellipse(2 * u, headY + 2 * u, 13 * u, 10.5 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Spiral conch shell helmet on top!
+    ctx.fillStyle = '#D99B62';
+    ctx.beginPath();
+    ctx.arc(0, headY - 8 * u, 17.4 * u, Math.PI, 2 * Math.PI);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.stroke();
+    // Conch horn tip
+    ctx.fillStyle = '#F0C792';
+    ctx.beginPath();
+    ctx.moveTo(-6 * u, headY - 21 * u);
+    ctx.lineTo(1 * u, headY - 30 * u);
+    ctx.lineTo(8 * u, headY - 21 * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Golden headband rivet
+    ctx.fillStyle = '#F0B829';
+    ctx.fillRect(-17 * u, headY - 10 * u, 34 * u, 3.6 * u);
+
+    drawGenericChibiFace(ctx, 2 * u, headY + 1.5 * u, u, state, outline);
+
+    // Bold smith eyebrows
+    if (state === 'idle' || state === 'attack') {
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = Math.max(1.5, 2.2 * u);
+      ctx.beginPath();
+      ctx.moveTo(-7 * u, headY - 4.5 * u);
+      ctx.lineTo(-1 * u, headY - 2.8 * u);
+      ctx.moveTo(11 * u, headY - 4.5 * u);
+      ctx.lineTo(5 * u, headY - 2.8 * u);
+      ctx.stroke();
+    }
+  }
+
+  // ---- Story Stage 4: Chibi Jellyfish Diva Lulu (クラゲ歌姫のルル) ----
+  function drawChibiLuluBody(ctx, u, state, armRaise, t, reduced) {
+    var outline = '#2E1E4E';
+    var sway = reduced ? 0 : Math.sin(t * 5.2) * 3.2 * u;
+
+    // Flowing luminous tentacle ribbons (floating gently above ground)
+    ctx.strokeStyle = '#9E78F0';
+    ctx.lineWidth = Math.max(2, 3.4 * u);
+    ctx.lineCap = 'round';
+    for (var ri = -1; ri <= 1; ri++) {
+      ctx.beginPath();
+      ctx.moveTo(ri * 6 * u, -10 * u);
+      ctx.quadraticCurveTo(ri * 8 * u + sway * 0.8, -5 * u, ri * 6 * u - sway, -1 * u);
+      ctx.stroke();
+    }
+
+    // Translucent frilly dress body
+    var dressGrad = ctx.createLinearGradient(0, -24 * u, 0, -6 * u);
+    dressGrad.addColorStop(0, '#B98EFF');
+    dressGrad.addColorStop(1, '#7CECE8');
+    ctx.fillStyle = dressGrad;
+    ctx.beginPath();
+    ctx.moveTo(-10 * u, -22 * u);
+    ctx.quadraticCurveTo(-14 * u, -10 * u, -11 * u, -6 * u);
+    ctx.quadraticCurveTo(0, -3 * u, 11 * u, -6 * u);
+    ctx.quadraticCurveTo(14 * u, -10 * u, 10 * u, -22 * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.1, 1.6 * u);
+    ctx.stroke();
+
+    // Glowing pearl brooch
+    ctx.fillStyle = '#FFF7D6';
+    ctx.beginPath();
+    ctx.arc(1 * u, -17 * u, 3.2 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Delicate arms + floating musical note on attack/win
+    ctx.fillStyle = '#EDE2FF';
+    ctx.beginPath();
+    ctx.ellipse(-11 * u, -16 * u - armRaise * 5 * u, 4 * u, 2.8 * u, 0.4, 0, Math.PI * 2);
+    ctx.ellipse(11 * u, -16 * u - armRaise * 6 * u, 4.2 * u, 2.8 * u, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // ---- Big 2-head-tall Head + Translucent Glowing Jellyfish Bell Cap ----
+    var headY = -36 * u;
+    ctx.fillStyle = '#F7F1FF';
+    ctx.beginPath();
+    ctx.ellipse(0, headY + 1 * u, 15.8 * u, 14.5 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.1, 1.6 * u);
+    ctx.stroke();
+
+    // Translucent pastel jellyfish dome umbrella cap
+    var bellGrad = ctx.createRadialGradient(-4 * u, headY - 16 * u, 2 * u, 0, headY - 10 * u, 22 * u);
+    bellGrad.addColorStop(0, '#E8FBFF');
+    bellGrad.addColorStop(0.55, '#B78CFF');
+    bellGrad.addColorStop(1, '#7952C9');
+    ctx.fillStyle = bellGrad;
+    ctx.beginPath();
+    ctx.arc(0, headY - 7 * u, 20 * u, Math.PI, 2 * Math.PI);
+    // Scalloped translucent frills along brim
+    ctx.quadraticCurveTo(15 * u, headY - 2 * u, 10 * u, headY - 6 * u);
+    ctx.quadraticCurveTo(5 * u, headY - 1 * u, 0, headY - 6 * u);
+    ctx.quadraticCurveTo(-5 * u, headY - 1 * u, -10 * u, headY - 6 * u);
+    ctx.quadraticCurveTo(-15 * u, headY - 2 * u, -20 * u, headY - 7 * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.7 * u);
+    ctx.stroke();
+
+    // Glowing starlight dots inside jellyfish cap
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.beginPath();
+    ctx.arc(-7 * u, headY - 17 * u, 2.2 * u, 0, Math.PI * 2);
+    ctx.arc(6 * u, headY - 19 * u, 1.8 * u, 0, Math.PI * 2);
+    ctx.arc(1 * u, headY - 13 * u, 1.4 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pearl bow on right brim
+    ctx.fillStyle = '#7CECE8';
+    ctx.beginPath();
+    ctx.ellipse(15 * u, headY - 12 * u, 4.5 * u, 2.5 * u, 0.4, 0, Math.PI * 2);
+    ctx.ellipse(12 * u, headY - 15 * u, 4.2 * u, 2.4 * u, -0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFF9DC';
+    ctx.beginPath();
+    ctx.arc(13.5 * u, headY - 13.5 * u, 2.2 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    drawGenericChibiFace(ctx, 1 * u, headY + 2.5 * u, u, state, outline);
+
+    // Floating musical note aura when singing/attacking
+    if (state === 'attack' || state === 'win') {
+      ctx.fillStyle = '#FFE37A';
+      ctx.font = 'bold ' + Math.round(11 * u) + 'px sans-serif';
+      ctx.fillText('♪', 17 * u, headY - 20 * u - Math.abs(sway));
+    }
+  }
+
   // ---- Opponent 2 (Normal): Chibi Lighthouse Keeper Hakuto (灯台守のハクト) ----
   function drawChibiHakutoBody(ctx, u, state, armRaise) {
     var outline = '#182833';
@@ -1755,6 +2180,229 @@
     ctx.fill();
 
     drawGenericChibiFace(ctx, 1.5 * u, headY + 1 * u, u, state, outline);
+  }
+
+  // ---- Story Stage 2: Chibi Hermit-Crab Smith Goro (ヤドカリ鍛冶のゴロ) ----
+  function drawChibiGoroBody(ctx, u, state, armRaise, t, reduced) {
+    var outline = '#3A1912';
+    var hammerSwing = state === 'attack' ? -1.35 : (armRaise > 0 ? -0.9 : Math.sin(t * 5) * 0.12);
+
+    // Little crab legs
+    ctx.fillStyle = '#C94429';
+    ctx.beginPath();
+    ctx.ellipse(-7 * u, -3 * u, 5.2 * u, 3.2 * u, -0.2, 0, Math.PI * 2);
+    ctx.ellipse(7 * u, -3 * u, 5.2 * u, 3.2 * u, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Big spiral shell backpack behind torso
+    ctx.fillStyle = '#B87A4B';
+    ctx.beginPath();
+    ctx.ellipse(-9 * u, -16 * u, 13 * u, 11 * u, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.7 * u);
+    ctx.stroke();
+    ctx.strokeStyle = '#6D3E1F';
+    ctx.lineWidth = Math.max(1, 1.5 * u);
+    ctx.beginPath();
+    ctx.arc(-11 * u, -16 * u, 6.2 * u, 0, Math.PI * 1.55);
+    ctx.stroke();
+
+    // Sturdy smith apron torso
+    ctx.fillStyle = '#E65C3E';
+    ctx.beginPath();
+    ctx.ellipse(1 * u, -14 * u, 12.5 * u, 11 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.8 * u);
+    ctx.stroke();
+
+    // Leather smith apron strap
+    ctx.fillStyle = '#4B3427';
+    ctx.fillRect(-7 * u, -19 * u, 15 * u, 11 * u);
+    ctx.fillStyle = '#F0B829';
+    ctx.fillRect(-7 * u, -14 * u, 15 * u, 2.5 * u);
+
+    // Front crab claw holding mini forge hammer
+    ctx.save();
+    ctx.translate(11 * u, -17 * u);
+    ctx.rotate(hammerSwing);
+    // Wooden handle
+    ctx.strokeStyle = '#7D5C43';
+    ctx.lineWidth = Math.max(1.8, 2.6 * u);
+    ctx.beginPath();
+    ctx.moveTo(0, 2 * u);
+    ctx.lineTo(10 * u, -12 * u);
+    ctx.stroke();
+    // Steel hammer head
+    ctx.fillStyle = '#9BAAB2';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1, 1.4 * u);
+    ctx.beginPath();
+    roundedRectPath(ctx, 5 * u, -18 * u, 11 * u, 7 * u, 2 * u);
+    ctx.fill();
+    ctx.stroke();
+    // Red crab claw grip
+    ctx.fillStyle = '#E65C3E';
+    ctx.beginPath();
+    ctx.arc(2 * u, 0, 5.2 * u, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // ---- Big 2-head-tall Hermit Crab Head + Conch Helmet ----
+    var headY = -36.5 * u;
+    ctx.fillStyle = '#F07556';
+    ctx.beginPath();
+    ctx.ellipse(0, headY, 17.2 * u, 15.2 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.8 * u);
+    ctx.stroke();
+
+    // Warm face mask
+    ctx.fillStyle = '#FCE1C8';
+    ctx.beginPath();
+    ctx.ellipse(2 * u, headY + 2 * u, 13 * u, 10.5 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Spiral conch shell helmet on top!
+    ctx.fillStyle = '#D99B62';
+    ctx.beginPath();
+    ctx.arc(0, headY - 8 * u, 17.4 * u, Math.PI, 2 * Math.PI);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.stroke();
+    // Conch horn tip
+    ctx.fillStyle = '#F0C792';
+    ctx.beginPath();
+    ctx.moveTo(-6 * u, headY - 21 * u);
+    ctx.lineTo(1 * u, headY - 30 * u);
+    ctx.lineTo(8 * u, headY - 21 * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Golden headband rivet
+    ctx.fillStyle = '#F0B829';
+    ctx.fillRect(-17 * u, headY - 10 * u, 34 * u, 3.6 * u);
+
+    drawGenericChibiFace(ctx, 2 * u, headY + 1.5 * u, u, state, outline);
+
+    // Bold smith eyebrows
+    if (state === 'idle' || state === 'attack') {
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = Math.max(1.5, 2.2 * u);
+      ctx.beginPath();
+      ctx.moveTo(-7 * u, headY - 4.5 * u);
+      ctx.lineTo(-1 * u, headY - 2.8 * u);
+      ctx.moveTo(11 * u, headY - 4.5 * u);
+      ctx.lineTo(5 * u, headY - 2.8 * u);
+      ctx.stroke();
+    }
+  }
+
+  // ---- Story Stage 4: Chibi Jellyfish Diva Lulu (クラゲ歌姫のルル) ----
+  function drawChibiLuluBody(ctx, u, state, armRaise, t, reduced) {
+    var outline = '#2E1E4E';
+    var sway = reduced ? 0 : Math.sin(t * 5.2) * 3.2 * u;
+
+    // Flowing luminous tentacle ribbons (floating gently above ground)
+    ctx.strokeStyle = '#9E78F0';
+    ctx.lineWidth = Math.max(2, 3.4 * u);
+    ctx.lineCap = 'round';
+    for (var ri = -1; ri <= 1; ri++) {
+      ctx.beginPath();
+      ctx.moveTo(ri * 6 * u, -10 * u);
+      ctx.quadraticCurveTo(ri * 8 * u + sway * 0.8, -5 * u, ri * 6 * u - sway, -1 * u);
+      ctx.stroke();
+    }
+
+    // Translucent frilly dress body
+    var dressGrad = ctx.createLinearGradient(0, -24 * u, 0, -6 * u);
+    dressGrad.addColorStop(0, '#B98EFF');
+    dressGrad.addColorStop(1, '#7CECE8');
+    ctx.fillStyle = dressGrad;
+    ctx.beginPath();
+    ctx.moveTo(-10 * u, -22 * u);
+    ctx.quadraticCurveTo(-14 * u, -10 * u, -11 * u, -6 * u);
+    ctx.quadraticCurveTo(0, -3 * u, 11 * u, -6 * u);
+    ctx.quadraticCurveTo(14 * u, -10 * u, 10 * u, -22 * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.1, 1.6 * u);
+    ctx.stroke();
+
+    // Glowing pearl brooch
+    ctx.fillStyle = '#FFF7D6';
+    ctx.beginPath();
+    ctx.arc(1 * u, -17 * u, 3.2 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Delicate arms + floating musical note on attack/win
+    ctx.fillStyle = '#EDE2FF';
+    ctx.beginPath();
+    ctx.ellipse(-11 * u, -16 * u - armRaise * 5 * u, 4 * u, 2.8 * u, 0.4, 0, Math.PI * 2);
+    ctx.ellipse(11 * u, -16 * u - armRaise * 6 * u, 4.2 * u, 2.8 * u, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // ---- Big 2-head-tall Head + Translucent Glowing Jellyfish Bell Cap ----
+    var headY = -36 * u;
+    ctx.fillStyle = '#F7F1FF';
+    ctx.beginPath();
+    ctx.ellipse(0, headY + 1 * u, 15.8 * u, 14.5 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.1, 1.6 * u);
+    ctx.stroke();
+
+    // Translucent pastel jellyfish dome umbrella cap
+    var bellGrad = ctx.createRadialGradient(-4 * u, headY - 16 * u, 2 * u, 0, headY - 10 * u, 22 * u);
+    bellGrad.addColorStop(0, '#E8FBFF');
+    bellGrad.addColorStop(0.55, '#B78CFF');
+    bellGrad.addColorStop(1, '#7952C9');
+    ctx.fillStyle = bellGrad;
+    ctx.beginPath();
+    ctx.arc(0, headY - 7 * u, 20 * u, Math.PI, 2 * Math.PI);
+    // Scalloped translucent frills along brim
+    ctx.quadraticCurveTo(15 * u, headY - 2 * u, 10 * u, headY - 6 * u);
+    ctx.quadraticCurveTo(5 * u, headY - 1 * u, 0, headY - 6 * u);
+    ctx.quadraticCurveTo(-5 * u, headY - 1 * u, -10 * u, headY - 6 * u);
+    ctx.quadraticCurveTo(-15 * u, headY - 2 * u, -20 * u, headY - 7 * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(1.2, 1.7 * u);
+    ctx.stroke();
+
+    // Glowing starlight dots inside jellyfish cap
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.beginPath();
+    ctx.arc(-7 * u, headY - 17 * u, 2.2 * u, 0, Math.PI * 2);
+    ctx.arc(6 * u, headY - 19 * u, 1.8 * u, 0, Math.PI * 2);
+    ctx.arc(1 * u, headY - 13 * u, 1.4 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pearl bow on right brim
+    ctx.fillStyle = '#7CECE8';
+    ctx.beginPath();
+    ctx.ellipse(15 * u, headY - 12 * u, 4.5 * u, 2.5 * u, 0.4, 0, Math.PI * 2);
+    ctx.ellipse(12 * u, headY - 15 * u, 4.2 * u, 2.4 * u, -0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFF9DC';
+    ctx.beginPath();
+    ctx.arc(13.5 * u, headY - 13.5 * u, 2.2 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    drawGenericChibiFace(ctx, 1 * u, headY + 2.5 * u, u, state, outline);
+
+    // Floating musical note aura when singing/attacking
+    if (state === 'attack' || state === 'win') {
+      ctx.fillStyle = '#FFE37A';
+      ctx.font = 'bold ' + Math.round(11 * u) + 'px sans-serif';
+      ctx.fillText('♪', 17 * u, headY - 20 * u - Math.abs(sway));
+    }
   }
 
   // ---- Opponent 3 (Hard): Chibi Storm Bird Garan (嵐鳥のガラン) ----
@@ -1929,9 +2577,17 @@
     ctx.stroke();
   }
 
-  // Draw the live center Puzzle-Fighter-style chibi arena (Panda vs Opponent + flying attack orbs!)
-  function drawBattleStage(canvas, match, difficulty, timeSec) {
+  // Draw the live center Puzzle-Fighter-style chibi arena (Supports all 6 characters + stage themes!)
+  // optionsOrDiff can be a legacy difficulty string or { p1CharId, p2CharId, theme }
+  function drawBattleStage(canvas, match, optionsOrDiff, timeSec) {
     if (!canvas || !match) return;
+    var opts = (typeof optionsOrDiff === 'string')
+      ? { p1CharId: 'nagi', p2CharId: optionsOrDiff, theme: 'dawn' }
+      : (optionsOrDiff || {});
+    var p1CharId = opts.p1CharId || 'nagi';
+    var p2CharId = opts.p2CharId || 'easy';
+    var theme = opts.theme || 'dawn';
+
     var reduced = prefersReducedMotion();
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
     var cssW = canvas.clientWidth || canvas.width || 210;
@@ -1953,12 +2609,32 @@
     var b1 = match.boards[1];
     var anyPinch = Core.isBoardPinch(b0) || Core.isBoardPinch(b1);
 
-    // Stage sky backdrop (shifts warmer/urgent during pinch!)
+    // Theme-specific sky & horizon palette
     var skyGrad = ctx.createLinearGradient(0, 0, 0, cssH);
     if (anyPinch) {
-      skyGrad.addColorStop(0, '#441C28');
-      skyGrad.addColorStop(0.68, '#23283B');
-      skyGrad.addColorStop(1, '#3B2C22');
+      skyGrad.addColorStop(0, '#4A1826');
+      skyGrad.addColorStop(0.68, '#28233C');
+      skyGrad.addColorStop(1, '#3D2920');
+    } else if (theme === 'forge') {
+      skyGrad.addColorStop(0, '#4A2422');
+      skyGrad.addColorStop(0.65, '#854534');
+      skyGrad.addColorStop(1, '#4C3022');
+    } else if (theme === 'lighthouse') {
+      skyGrad.addColorStop(0, '#13476A');
+      skyGrad.addColorStop(0.68, '#2C7A94');
+      skyGrad.addColorStop(1, '#483D32');
+    } else if (theme === 'moonlight') {
+      skyGrad.addColorStop(0, '#121536');
+      skyGrad.addColorStop(0.68, '#2B2B64');
+      skyGrad.addColorStop(1, '#2D3048');
+    } else if (theme === 'storm') {
+      skyGrad.addColorStop(0, '#162331');
+      skyGrad.addColorStop(0.65, '#2C3D52');
+      skyGrad.addColorStop(1, '#2A2B33');
+    } else if (theme === 'online') {
+      skyGrad.addColorStop(0, '#102C49');
+      skyGrad.addColorStop(0.65, '#1D5C6E');
+      skyGrad.addColorStop(1, '#3D372C');
     } else {
       skyGrad.addColorStop(0, '#133C4D');
       skyGrad.addColorStop(0.68, '#1E5462');
@@ -1969,14 +2645,33 @@
     roundedRectPath(ctx, 0, 0, cssW, cssH, 12);
     ctx.fill();
 
-    // Subtle sea horizon shimmer & sandy beach deck floor
+    // Subtle atmospheric accent (moon / embers / lightning / dawn sun)
     var floorY = cssH * 0.78;
-    ctx.fillStyle = anyPinch ? 'rgba(232, 90, 79, 0.16)' : 'rgba(111, 211, 206, 0.14)';
+    if (!anyPinch) {
+      if (theme === 'moonlight') {
+        ctx.fillStyle = 'rgba(255, 246, 198, 0.85)';
+        ctx.beginPath();
+        ctx.arc(cssW * 0.5, cssH * 0.25, Math.min(cssW, cssH) * 0.11, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (theme === 'dawn' || theme === 'forge') {
+        var sunGrad = ctx.createRadialGradient(cssW * 0.5, floorY - 6, 2, cssW * 0.5, floorY - 6, cssW * 0.34);
+        sunGrad.addColorStop(0, theme === 'forge' ? 'rgba(255, 160, 82, 0.42)' : 'rgba(255, 226, 148, 0.36)');
+        sunGrad.addColorStop(1, 'rgba(255, 180, 90, 0)');
+        ctx.fillStyle = sunGrad;
+        ctx.fillRect(0, 0, cssW, floorY);
+      } else if (theme === 'storm' && !reduced && Math.sin(timeSec * 3.7) > 0.94) {
+        ctx.fillStyle = 'rgba(215, 240, 255, 0.24)';
+        ctx.fillRect(0, 0, cssW, floorY);
+      }
+    }
+
+    // Subtle sea horizon shimmer & sandy beach deck floor
+    ctx.fillStyle = anyPinch ? 'rgba(232, 90, 79, 0.18)' : 'rgba(111, 211, 206, 0.16)';
     ctx.fillRect(0, floorY - 10, cssW, 10);
 
     var floorGrad = ctx.createLinearGradient(0, floorY, 0, cssH);
-    floorGrad.addColorStop(0, '#CBB794');
-    floorGrad.addColorStop(1, '#8C7454');
+    floorGrad.addColorStop(0, theme === 'moonlight' ? '#7D8AA8' : '#CBB794');
+    floorGrad.addColorStop(1, theme === 'moonlight' ? '#49526C' : '#8C7454');
     ctx.fillStyle = floorGrad;
     ctx.fillRect(0, floorY, cssW, cssH - floorY);
 
@@ -1987,7 +2682,6 @@
     ctx.lineTo(cssW, floorY);
     ctx.stroke();
 
-    // Determine live animation state for P1 (Panda) and P2 (Opponent)
     function resolveAnimState(board, isWin, isLose) {
       if (isWin) return 'win';
       if (isLose) return 'lose';
@@ -2010,20 +2704,16 @@
     var p1X = cssW * 0.25;
     var p2X = cssW * 0.75;
 
-    // Draw flying attack energy orb arcing across the center stage during the 2s warning!
     if (b1.incomingAttack > 0) {
-      // P1 attacking P2 (left -> right)
       var p12 = 1 - (b1.incomingTimer / CONFIG.ATTACK_WARNING_TICKS);
       drawAttackOrb(ctx, p1X, p2X, footY - 28 * unit, p12, '#6FD3CE', '#FFF5B8', unit);
     }
     if (b0.incomingAttack > 0) {
-      // P2 attacking P1 (right -> left)
       var p21 = 1 - (b0.incomingTimer / CONFIG.ATTACK_WARNING_TICKS);
       drawAttackOrb(ctx, p2X, p1X, footY - 28 * unit, p21, '#FF6B5A', '#FFE37A', unit);
     }
 
-    // Draw P1 (2-head-tall Panda!) and P2 (Chibi Opponent)
-    drawChibiFighter(ctx, 'nagi', p1X, footY, unit, 1, {
+    drawChibiFighter(ctx, p1CharId, p1X, footY, unit, 1, {
       state: s0,
       timeSec: timeSec,
       attackTimer: b0.attackAnimTimer,
@@ -2031,7 +2721,7 @@
       reduced: reduced
     });
 
-    drawChibiFighter(ctx, difficulty, p2X, footY, unit, -1, {
+    drawChibiFighter(ctx, p2CharId, p2X, footY, unit, -1, {
       state: s1,
       timeSec: timeSec + 0.4,
       attackTimer: b1.attackAnimTimer,
@@ -2039,13 +2729,168 @@
       reduced: reduced
     });
 
-    // Subtle crisp frame outline
     ctx.strokeStyle = anyPinch ? 'rgba(232, 90, 79, 0.75)' : 'rgba(233, 220, 195, 0.32)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     roundedRectPath(ctx, 0.75, 0.75, cssW - 1.5, cssH - 1.5, 11);
     ctx.stroke();
 
+    ctx.restore();
+  }
+
+  // Grand Story Ending Stage: Dawn Beach Finale with all 6 Chibi Characters celebrating!
+  function drawEndingStage(canvas, timeSec) {
+    if (!canvas) return;
+    var reduced = prefersReducedMotion();
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var cssW = canvas.clientWidth || canvas.width || 480;
+    var cssH = canvas.clientHeight || canvas.height || 220;
+    if (cssW <= 0 || cssH <= 0) return;
+
+    var targetW = Math.round(cssW * dpr);
+    var targetH = Math.round(cssH * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    var ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    // Golden sunrise sky
+    var sky = ctx.createLinearGradient(0, 0, 0, cssH);
+    sky.addColorStop(0, '#1B3A5C');
+    sky.addColorStop(0.45, '#E38458');
+    sky.addColorStop(0.76, '#FAD58A');
+    sky.addColorStop(1, '#D8BC8E');
+    ctx.fillStyle = sky;
+    ctx.beginPath();
+    roundedRectPath(ctx, 0, 0, cssW, cssH, 16);
+    ctx.fill();
+
+    var horizonY = cssH * 0.66;
+    // Radiant legendary Shiodama sunrise orb hovering over the horizon
+    var orbY = horizonY - cssH * 0.24 + (reduced ? 0 : Math.sin(timeSec * 2.2) * 5);
+    var orbGrad = ctx.createRadialGradient(cssW * 0.5, orbY, 4, cssW * 0.5, orbY, cssH * 0.34);
+    orbGrad.addColorStop(0, 'rgba(255, 255, 240, 0.96)');
+    orbGrad.addColorStop(0.32, 'rgba(130, 245, 236, 0.65)');
+    orbGrad.addColorStop(0.65, 'rgba(255, 224, 128, 0.25)');
+    orbGrad.addColorStop(1, 'rgba(255, 200, 120, 0)');
+    ctx.fillStyle = orbGrad;
+    ctx.beginPath();
+    ctx.arc(cssW * 0.5, orbY, cssH * 0.34, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sparkling ocean strip
+    var sea = ctx.createLinearGradient(0, horizonY, 0, horizonY + cssH * 0.14);
+    sea.addColorStop(0, '#3D9EB3');
+    sea.addColorStop(1, '#6FD3CE');
+    ctx.fillStyle = sea;
+    ctx.fillRect(0, horizonY, cssW, cssH * 0.14);
+
+    // Warm sandy beach
+    var beachY = horizonY + cssH * 0.11;
+    var sand = ctx.createLinearGradient(0, beachY, 0, cssH);
+    sand.addColorStop(0, '#F0DEC0');
+    sand.addColorStop(1, '#C4A272');
+    ctx.fillStyle = sand;
+    ctx.fillRect(0, beachY, cssW, cssH - beachY);
+
+    // Floating celebratory gem confetti sparkles
+    if (!reduced) {
+      var confettiColors = ['#FF8F7D', '#7CECE8', '#FFE47A', '#C89BFF', '#7FF2BA', '#FFFFFF'];
+      for (var ci = 0; ci < 26; ci++) {
+        var cx = ((ci * 53.7 + Math.sin(timeSec * 1.4 + ci) * 18) % cssW + cssW) % cssW;
+        var cy = (((timeSec * (22 + (ci % 4) * 9) + ci * 27) % (cssH * 0.85)));
+        var sz = 2.5 + (ci % 3) * 1.3;
+        ctx.fillStyle = confettiColors[ci % confettiColors.length];
+        ctx.globalAlpha = 0.82;
+        drawStar(ctx, cx, cy, sz, confettiColors[ci % confettiColors.length]);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // All 6 Chibi Characters lined up celebrating together!
+    var cast = ['easy', 'goro', 'nagi', 'normal', 'lulu', 'hard'];
+    var unit = Math.min(cssW / 320, cssH / 118);
+    var footY = cssH * 0.90;
+    for (var i = 0; i < cast.length; i++) {
+      var fx = cssW * (0.11 + i * 0.156);
+      var isNagi = cast[i] === 'nagi';
+      var facing = i < 3 ? 1 : -1;
+      drawChibiFighter(ctx, cast[i], fx, isNagi ? footY + 4 * unit : footY, isNagi ? unit * 1.12 : unit * 0.95, facing, {
+        state: 'win',
+        timeSec: timeSec + i * 0.42,
+        reduced: reduced
+      });
+    }
+
+    ctx.strokeStyle = 'rgba(255, 244, 216, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    roundedRectPath(ctx, 1, 1, cssW - 2, cssH - 2, 15);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Online Lobby waiting showcase (calms wait time per UX Law: Doherty/Peak-End)
+  function drawLobbyStage(canvas, charId, timeSec, matched) {
+    if (!canvas) return;
+    var reduced = prefersReducedMotion();
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var cssW = canvas.clientWidth || canvas.width || 300;
+    var cssH = canvas.clientHeight || canvas.height || 120;
+    if (cssW <= 0 || cssH <= 0) return;
+
+    var targetW = Math.round(cssW * dpr);
+    var targetH = Math.round(cssH * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    var ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    var sky = ctx.createLinearGradient(0, 0, 0, cssH);
+    sky.addColorStop(0, '#102D44');
+    sky.addColorStop(0.7, '#1B5A6B');
+    sky.addColorStop(1, '#4C3D2E');
+    ctx.fillStyle = sky;
+    ctx.beginPath();
+    roundedRectPath(ctx, 0, 0, cssW, cssH, 14);
+    ctx.fill();
+
+    // Animated radar wave ripples searching for opponent
+    var floorY = cssH * 0.78;
+    if (!reduced) {
+      for (var w = 0; w < 3; w++) {
+        var wp = ((timeSec * 0.55 + w / 3) % 1);
+        ctx.strokeStyle = 'rgba(111, 211, 206, ' + ((1 - wp) * 0.45).toFixed(2) + ')';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cssW * 0.5, cssH * 0.46, 14 + wp * cssW * 0.36, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    ctx.fillStyle = '#C9B38C';
+    ctx.fillRect(0, floorY, cssW, cssH - floorY);
+
+    var unit = Math.min(cssW / 210, cssH / 86);
+    drawChibiFighter(ctx, charId || 'nagi', cssW * 0.5, floorY + 7 * unit, unit, 1, {
+      state: matched ? 'win' : 'idle',
+      timeSec: timeSec,
+      reduced: reduced
+    });
+
+    ctx.strokeStyle = 'rgba(111, 211, 206, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    roundedRectPath(ctx, 0.75, 0.75, cssW - 1.5, cssH - 1.5, 13);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -2148,6 +2993,8 @@
     ingestBoardEvents: ingestBoardEvents,
     drawGlassPiece: drawGlassPiece,
     drawBattleStage: drawBattleStage,
+    drawEndingStage: drawEndingStage,
+    drawLobbyStage: drawLobbyStage,
     drawCharacterBust: drawCharacterBust,
     drawGlassSwatch: drawGlassSwatch
   };

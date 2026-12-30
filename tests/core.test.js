@@ -491,3 +491,53 @@ test('8-6: 同じシードと同じ入力で、1万刻み後の盤面が一致�
   assert.equal(runA.snap1, runB.snap1, 'P2の1万刻み後の盤面が完全一致');
   assert.ok(runA.cleared0 > 0 || runA.cleared1 > 0, '実際に消去が発生する有意義な1万刻み');
 });
+
+// =====================================================================
+// 新機能検証: 押上げスピード（遅・中・早）・着地イベント・オンライン同期スナップショット・ストーリー5ステージ
+// =====================================================================
+test('新機能: 押上げスピード(遅・中・早)・着地イベント・オンライン同期・ストーリー5キャラ', () => {
+  // 1. 押上げスピード（遅 < 中 < 早）でせり上がり進捗が明確に異なる
+  const bSlow = Core.createBoard({ seed: 101, riseSpeed: 'slow' });
+  const bNorm = Core.createBoard({ seed: 101, riseSpeed: 'normal' });
+  const bFast = Core.createBoard({ seed: 101, riseSpeed: 'fast' });
+  for (let t = 0; t < 60; t++) {
+    Core.stepBoard(bSlow, {});
+    Core.stepBoard(bNorm, {});
+    Core.stepBoard(bFast, {});
+  }
+  assert.ok(bSlow.riseProgress < bNorm.riseProgress, '遅は中よりゆっくりせり上がる');
+  assert.ok(bNorm.riseProgress < bFast.riseProgress, '早は中より速くせり上がる');
+
+  // 2. 落下後の着地イベント (land) が発火する
+  const bLand = Core.createBoard({ seed: 102, empty: true });
+  bLand.grid[5][2] = Core.createCell(1);
+  let landed = false;
+  for (let t = 0; t < 40; t++) {
+    Core.stepBoard(bLand, { disableRise: true });
+    if (bLand.lastEvents.some((e) => e.type === 'land')) landed = true;
+  }
+  assert.equal(landed, true, '落下着地時にlandイベントが発火する');
+
+  // 3. オンライン同期スナップショットの往復復元
+  const src = Core.createBoard({ seed: 103, numTypes: 5 });
+  src.grid[10][1].seaweed = true;
+  src.tideGauge = 17;
+  src.cursorX = 4;
+  src.cursorY = 8;
+  const snap = Core.exportSyncSnapshot(src);
+  const dst = Core.createBoard({ seed: 999, empty: true });
+  Core.applySyncSnapshot(dst, snap);
+  assert.equal(dst.cursorX, 4);
+  assert.equal(dst.cursorY, 8);
+  assert.equal(dst.tideGauge, 17);
+  assert.equal(dst.grid[10][1].seaweed, true);
+  assert.equal(dst.grid[10][1].type, src.grid[10][1].type);
+
+  // 4. ストーリー5ステージ＆6キャラ定義が揃っている
+  assert.equal(CONFIG.STORY_STAGES.length, 5, 'ストーリーは全5キャラ構成');
+  assert.equal(CONFIG.CHARACTERS.length, 6, 'プレイアブル＆対戦キャラは計6体');
+  for (const st of CONFIG.STORY_STAGES) {
+    assert.ok(CONFIG.CPU_LEVELS[st.difficulty], `ステージ${st.stage}のCPU定義が存在する`);
+    assert.ok(st.introLines.length >= 2 && st.winLines.length >= 2, `ステージ${st.stage}に会話がある`);
+  }
+});

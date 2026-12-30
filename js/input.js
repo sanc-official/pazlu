@@ -7,6 +7,7 @@
     options = options || {};
     var onPauseToggle = options.onPauseToggle || function () {};
     var isGameplayActive = options.isGameplayActive || function () { return false; };
+    var isBattleScreen = options.isBattleScreen || function () { return false; };
     var getPlayerBoard = options.getPlayerBoard || function () { return null; };
 
     var DAS_TICKS = 11;
@@ -15,6 +16,7 @@
     var heldDirs = { left: 0, right: 0, up: 0, down: 0 };
     var raiseKeyHeld = false;
     var raiseBtnHeld = false;
+    var raisePointerId = null;
 
     // Short FIFO swap queue so rapid multi-cell touch swipes execute smoothly across 4-tick swaps
     var swapQueue = []; // [{ x, y }]
@@ -28,6 +30,7 @@
 
     var pointerDrag = null;
     var touchFeedback = null; // { col, row, dir } rendered subtly on canvas while dragging
+    var boundRaiseBtn = null;
 
     function reset() {
       heldDirs.left = 0;
@@ -36,6 +39,10 @@
       heldDirs.down = 0;
       raiseKeyHeld = false;
       raiseBtnHeld = false;
+      raisePointerId = null;
+      if (boundRaiseBtn) {
+        boundRaiseBtn.classList.remove('is-pressed');
+      }
       swapQueue.length = 0;
       queued.dx = 0;
       queued.dy = 0;
@@ -44,6 +51,48 @@
       queued.setCursor = null;
       pointerDrag = null;
       touchFeedback = null;
+    }
+
+    // =========================================================================
+    // Mobile Anti-Zoom Shield (iOS Safari + Android Chrome)
+    // Prevents sudden accidental zooming during fast taps, double-taps, and
+    // simultaneous two-thumb play (left thumb Raise + right thumb Swipe).
+    // =========================================================================
+    function installAntiZoomGuards() {
+      var preventGesture = function (e) {
+        e.preventDefault();
+      };
+      document.addEventListener('gesturestart', preventGesture, { passive: false });
+      document.addEventListener('gesturechange', preventGesture, { passive: false });
+      document.addEventListener('gestureend', preventGesture, { passive: false });
+
+      // Block browser double-click zoom on canvas / battle controls
+      document.addEventListener('dblclick', function (e) {
+        if (isBattleScreen() || (e.target && e.target.closest && e.target.closest('.battle-screen, canvas, button'))) {
+          e.preventDefault();
+        }
+      }, { passive: false });
+
+      // Block iOS Safari rapid double-tap zoom inside battle screen without blocking pointer controls
+      var lastTouchEndMs = 0;
+      document.addEventListener('touchend', function (e) {
+        var now = Date.now();
+        if (isBattleScreen() && now - lastTouchEndMs <= 320) {
+          // Only suppress zoom on canvas & action buttons; keep topbar click buttons responsive
+          var inInteractive = e.target && e.target.closest && e.target.closest('.board-canvas, .action-round-bar');
+          if (inInteractive) {
+            e.preventDefault();
+          }
+        }
+        lastTouchEndMs = now;
+      }, { passive: false });
+
+      // Block 2-finger pinch zoom inside battle screen while preserving independent pointerdown events!
+      document.addEventListener('touchmove', function (e) {
+        if (isBattleScreen() && e.touches && e.touches.length > 1) {
+          e.preventDefault();
+        }
+      }, { passive: false });
     }
 
     function enqueueTouchSwap(x, y) {
@@ -102,10 +151,7 @@
       else if (code === 'KeyC') raiseKeyHeld = false;
     }
 
-    // Smartphone & Mouse direct manipulation:
-    // 1. Continuous horizontal finger drag: carry a stone 1, 2, or 3+ cells left/right in a single swipe!
-    // 2. Tap an already-highlighted pair to swap immediately.
-    // 3. Tap another cell to move the cursor cleanly (can also press bottom Swap button).
+    // Smartphone & Mouse direct manipulation (independent pointerId so left thumb Raise works simultaneously!)
     function bindCanvasPointer(canvas) {
       if (!canvas) return;
 
@@ -129,6 +175,8 @@
 
       canvas.addEventListener('pointerdown', function (e) {
         if (!isGameplayActive()) return;
+        // Multi-touch protection: ignore extra finger on board if a board drag is already active
+        if (pointerDrag && pointerDrag.pointerId !== e.pointerId) return;
         var pos = getCellFromPointer(e);
         if (!pos) return;
         e.preventDefault();
@@ -174,7 +222,6 @@
         var py = e.clientY - rect.top;
         var cellSize = m ? m.cellSize : pointerDrag.cellSize;
 
-        // Track row smoothly if finger moves vertically to a different row before swapping
         if (m && Math.abs(py - pointerDrag.anchorPy) >= cellSize * 0.72) {
           var newRow = Math.max(0, Math.min(CONFIG.ROWS - 1,
             Math.floor((py - m.originY + (m.risePx || 0)) / cellSize)));
@@ -190,8 +237,7 @@
         }
 
         var deltaX = px - pointerDrag.anchorPx;
-        // First swap triggers super responsively at 30% cell width; subsequent chained swaps at 75%
-        var threshold = pointerDrag.movedCount === 0 ? cellSize * 0.30 : cellSize * 0.72;
+        var threshold = pointerDrag.movedCount === 0 ? cellSize * 0.28 : cellSize * 0.70;
 
         if (deltaX >= threshold && pointerDrag.col < CONFIG.COLS - 1) {
           enqueueTouchSwap(pointerDrag.col, pointerDrag.row);
@@ -216,7 +262,6 @@
 
       function endDrag(e) {
         if (!pointerDrag || pointerDrag.pointerId !== e.pointerId) return;
-        // Quick tap on already-selected cursor pair swaps immediately
         if (pointerDrag.movedCount === 0 && pointerDrag.alreadyInCursor && isGameplayActive()) {
           queued.swap = true;
         }
@@ -228,10 +273,12 @@
     }
 
     function bindTouchButtons(tideBtn, swapBtn, raiseBtn) {
+      boundRaiseBtn = raiseBtn || null;
       if (tideBtn) {
         tideBtn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
-        tideBtn.addEventListener('click', function () {
-          if (!isGameplayActive()) return;
+        tideBtn.addEventListener('pointerdown', function (e) {
+          if (!isGameplayActive() || tideBtn.disabled) return;
+          e.preventDefault();
           queued.tideFlip = true;
         });
       }
@@ -248,14 +295,19 @@
         var startRaise = function (e) {
           if (!isGameplayActive()) return;
           e.preventDefault();
+          raisePointerId = e.pointerId !== undefined ? e.pointerId : -1;
           if (raiseBtn.setPointerCapture && e.pointerId !== undefined) {
             try { raiseBtn.setPointerCapture(e.pointerId); } catch (_) {}
           }
           raiseBtnHeld = true;
           raiseBtn.classList.add('is-pressed');
         };
-        var stopRaise = function () {
+        var stopRaise = function (e) {
+          if (e && e.pointerId !== undefined && raisePointerId !== null && e.pointerId !== raisePointerId) {
+            return;
+          }
           raiseBtnHeld = false;
+          raisePointerId = null;
           raiseBtn.classList.remove('is-pressed');
         };
         raiseBtn.addEventListener('pointerdown', startRaise);
@@ -270,7 +322,6 @@
       var dy = queued.dy;
       var doSwap = queued.swap;
 
-      // Process FIFO continuous-swipe queue smoothly once prior swap finishes
       if (swapQueue.length > 0 && board && board.activeSwaps.length === 0) {
         var nextSw = swapQueue.shift();
         dx = nextSw.x - board.cursorX;
@@ -312,6 +363,7 @@
       return result;
     }
 
+    installAntiZoomGuards();
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', reset);

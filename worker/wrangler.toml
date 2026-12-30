@@ -1,0 +1,11 @@
+name = "pazlu-match"
+main = "src/index.js"
+compatibility_date = "2026-03-01"
+
+[[durable_objects.bindings]]
+name = "MATCHMAKER"
+class_name = "MatchmakerDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MatchmakerDO"]

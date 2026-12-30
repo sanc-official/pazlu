@@ -147,6 +147,13 @@
     options = options || {};
     var seed = options.seed !== undefined ? options.seed : 1;
     var numTypes = options.numTypes || CONFIG.NORMAL_TYPES;
+    var riseSpeedId = (options.riseSpeed && CONFIG.RISE_SPEEDS && CONFIG.RISE_SPEEDS[options.riseSpeed])
+      ? options.riseSpeed
+      : 'normal';
+    var speedCfg = (CONFIG.RISE_SPEEDS && CONFIG.RISE_SPEEDS[riseSpeedId]) || {
+      rateMultiplier: 1.0,
+      manualRiseTicks: CONFIG.MANUAL_RISE_TICKS
+    };
     var rng = createRng(seed);
     var grid = createEmptyGrid();
 
@@ -163,6 +170,9 @@
       grid: grid,
       nextRow: nextRow,
       numTypes: numTypes,
+      riseSpeed: riseSpeedId,
+      riseRateMultiplier: speedCfg.rateMultiplier,
+      manualRiseTicks: speedCfg.manualRiseTicks,
       rng: rng,
 
       cursorX: Math.floor((CONFIG.COLS - 1) / 2), // col 3 (covers 3 and 4)
@@ -312,6 +322,13 @@
     var x = board.cursorX;
     var y = board.cursorY;
     if (!canSwapAt(board, x, y)) {
+      if (!board.lost && x >= 0 && x < CONFIG.COLS - 1 && y >= 0 && y < CONFIG.ROWS) {
+        var cL = board.grid[y][x];
+        var cR = board.grid[y][x + 1];
+        if ((cL && cL.seaweed) || (cR && cR.seaweed)) {
+          board.lastEvents.push({ type: 'swapBlocked', x: x, y: y });
+        }
+      }
       return false;
     }
     var left = board.grid[y][x];
@@ -402,7 +419,7 @@
     return false;
   }
 
-  function pushNextRow(board) {
+  function pushNextRow(board, isManual) {
     if (hasTopRowGlass(board)) return false;
 
     // Shift grid rows 1..ROWS-1 up to 0..ROWS-2
@@ -430,7 +447,7 @@
     if (board.rng) {
       board.nextRow = generateSafeRow(board.grid, board.rng, board.numTypes);
     }
-    board.lastEvents.push({ type: 'rise' });
+    board.lastEvents.push({ type: 'rise', manual: Boolean(isManual) });
     return true;
   }
 
@@ -670,9 +687,11 @@
                 board.grid[r][c] = null;
                 if (isSupportedAt(targetR, c)) {
                   cell.state = 'idle';
+                  board.lastEvents.push({ type: 'land', r: targetR, c: c });
                 }
               } else if (isSupportedAt(r, c)) {
                 cell.state = 'idle';
+                board.lastEvents.push({ type: 'land', r: r, c: c });
               }
             }
           }
@@ -684,9 +703,11 @@
             board.grid[r][c] = null;
             if (isSupportedAt(nextR, c)) {
               cell.state = 'idle';
+              board.lastEvents.push({ type: 'land', r: nextR, c: c });
             }
           } else {
             cell.state = 'idle';
+            board.lastEvents.push({ type: 'land', r: r, c: c });
           }
         }
       }
@@ -924,11 +945,18 @@
           board.dangerTimer = 0;
           if (!input.disableRise) {
             var autoTicks = getAutoRiseTicksPerRow(board.elapsedTicks);
-            var delta = input.raise ? (1 / CONFIG.MANUAL_RISE_TICKS) : (1 / autoTicks);
+            var delta;
+            if (board.riseSpeed && board.riseSpeed !== 'normal') {
+              delta = input.raise
+                ? (1 / (board.manualRiseTicks || CONFIG.MANUAL_RISE_TICKS))
+                : ((board.riseRateMultiplier || 1) / autoTicks);
+            } else {
+              delta = input.raise ? (1 / CONFIG.MANUAL_RISE_TICKS) : (1 / autoTicks);
+            }
             board.riseProgress += delta;
             if (board.riseProgress >= 1) {
               board.riseProgress = 0;
-              pushNextRow(board);
+              pushNextRow(board, Boolean(input.raise));
             }
           }
         }
@@ -1055,6 +1083,7 @@
       numTypes: numTypes,
       targetWins: targetWins,
       countdownDefault: countdownTicks,
+      riseSpeeds: options.riseSpeeds ? [options.riseSpeeds[0] || 'normal', options.riseSpeeds[1] || 'normal'] : ['normal', 'normal'],
       round: 1,
       wins: [0, 0],
       boards: [null, null],
@@ -1072,9 +1101,10 @@
   function startRound(match) {
     var roundSeed0 = (match.seed ^ Math.imul(match.round, 0x9E3779B1)) >>> 0;
     var roundSeed1 = (match.seed ^ Math.imul(match.round, 0x85EBCA77) ^ 0x27D4EB2D) >>> 0;
+    var rs = match.riseSpeeds || ['normal', 'normal'];
     match.boards = [
-      createBoard({ seed: roundSeed0, numTypes: match.numTypes }),
-      createBoard({ seed: roundSeed1, numTypes: match.numTypes })
+      createBoard({ seed: roundSeed0, numTypes: match.numTypes, riseSpeed: rs[0] }),
+      createBoard({ seed: roundSeed1, numTypes: match.numTypes, riseSpeed: rs[1] })
     ];
     match.roundWinner = -1;
     if (match.countdownDefault > 0) {
@@ -1180,6 +1210,105 @@
     });
   }
 
+  // Compact wire snapshot for real-time online opponent board synchronization
+  var STATE_TO_CODE = { idle: 0, swapping: 1, hover: 2, falling: 3, matching: 4, clearing: 5 };
+  var CODE_TO_STATE = ['idle', 'swapping', 'hover', 'falling', 'matching', 'clearing'];
+
+  function exportSyncSnapshot(board) {
+    var cells = new Array(CONFIG.ROWS * CONFIG.COLS);
+    var idx = 0;
+    for (var r = 0; r < CONFIG.ROWS; r++) {
+      for (var c = 0; c < CONFIG.COLS; c++) {
+        var cell = board.grid[r][c];
+        if (!cell || cell.popped) {
+          cells[idx++] = 0;
+        } else {
+          // Pack: (type+1) + (stateCode << 3) + (seaweed << 6) + ((swapDir+1) << 7)
+          var code = (cell.type + 1) |
+            ((STATE_TO_CODE[cell.state] || 0) << 3) |
+            (cell.seaweed ? 64 : 0) |
+            (((cell.swapDir || 0) + 1) << 7);
+          cells[idx++] = code;
+        }
+      }
+    }
+    return {
+      g: cells,
+      n: board.nextRow ? board.nextRow.slice() : null,
+      cx: board.cursorX,
+      cy: board.cursorY,
+      gr: board.gravity,
+      tg: board.tideGauge,
+      tt: board.tideTimer,
+      tw: board.tideWaveTimer,
+      rp: Math.round(board.riseProgress * 1000) / 1000,
+      dt: board.dangerTimer,
+      sh: board.swellShakeTimer,
+      at: board.attackAnimTimer,
+      dm: board.damageTimer,
+      ia: board.incomingAttack,
+      it: board.incomingTimer,
+      ch: board.chainCount,
+      mc: board.maxChainSeen,
+      tc: board.totalCleared,
+      et: board.elapsedTicks,
+      lo: board.lost ? 1 : 0
+    };
+  }
+
+  function applySyncSnapshot(board, snap) {
+    if (!board || !snap || !snap.g) return;
+    var idx = 0;
+    for (var r = 0; r < CONFIG.ROWS; r++) {
+      for (var c = 0; c < CONFIG.COLS; c++) {
+        var code = snap.g[idx++];
+        if (!code) {
+          board.grid[r][c] = null;
+        } else {
+          var type = (code & 7) - 1;
+          var stateCode = (code >> 3) & 7;
+          var seaweed = Boolean(code & 64);
+          var swapDir = ((code >> 7) & 3) - 1;
+          var existing = board.grid[r][c];
+          if (existing) {
+            existing.type = type;
+            existing.state = CODE_TO_STATE[stateCode] || 'idle';
+            existing.seaweed = seaweed;
+            existing.swapDir = swapDir;
+            existing.popped = false;
+            existing.timer = existing.state === 'matching' ? Math.max(1, existing.timer || 18) : 2;
+          } else {
+            board.grid[r][c] = createCell(type, {
+              state: CODE_TO_STATE[stateCode] || 'idle',
+              seaweed: seaweed,
+              swapDir: swapDir,
+              timer: stateCode === 4 ? 18 : 2
+            });
+          }
+        }
+      }
+    }
+    if (snap.n) board.nextRow = snap.n.slice();
+    board.cursorX = snap.cx || 0;
+    board.cursorY = snap.cy || 0;
+    board.gravity = snap.gr === -1 ? -1 : 1;
+    board.tideGauge = snap.tg || 0;
+    board.tideTimer = snap.tt || 0;
+    board.tideWaveTimer = snap.tw || 0;
+    board.riseProgress = snap.rp || 0;
+    board.dangerTimer = snap.dt || 0;
+    board.swellShakeTimer = snap.sh || 0;
+    board.attackAnimTimer = snap.at || 0;
+    board.damageTimer = snap.dm || 0;
+    board.incomingAttack = snap.ia || 0;
+    board.incomingTimer = snap.it || 0;
+    board.chainCount = snap.ch || 0;
+    board.maxChainSeen = Math.max(board.maxChainSeen || 0, snap.mc || 0);
+    board.totalCleared = snap.tc || 0;
+    board.elapsedTicks = snap.et || 0;
+    board.lost = Boolean(snap.lo);
+  }
+
   var Core = {
     createRng: createRng,
     calcSimAttack: calcSimAttack,
@@ -1207,7 +1336,9 @@
     createMatch: createMatch,
     startRound: startRound,
     stepMatch: stepMatch,
-    serializeBoard: serializeBoard
+    serializeBoard: serializeBoard,
+    exportSyncSnapshot: exportSyncSnapshot,
+    applySyncSnapshot: applySyncSnapshot
   };
 
   if (root && typeof root === 'object') {

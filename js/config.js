@@ -3,6 +3,341 @@
 
   var FPS = 60;
 
+  var RISE_SPEEDS = {
+    slow: {
+      id: 'slow',
+      label: '遅',
+      desc: 'ゆったり',
+      detail: '約12秒/段',
+      rateMultiplier: 0.72,
+      manualRiseTicks: 15
+    },
+    normal: {
+      id: 'normal',
+      label: '中',
+      desc: '標準',
+      detail: '約9秒/段',
+      rateMultiplier: 1.0,
+      manualRiseTicks: 12
+    },
+    fast: {
+      id: 'fast',
+      label: '早',
+      desc: 'ハイスピード',
+      detail: '約5.8秒/段',
+      rateMultiplier: 1.55,
+      manualRiseTicks: 8
+    }
+  };
+
+  var CHARACTERS = [
+    {
+      id: 'nagi',
+      name: 'パンダ職人ナギ',
+      shortName: 'ナギ',
+      title: '見習いシーグラス職人',
+      tagline: '浜辺の工房で石を磨く元気なパンダ',
+      accent: '#E85D4A',
+      role: 'protagonist'
+    },
+    {
+      id: 'easy',
+      alias: 'moro',
+      name: 'ウミウシのモロ',
+      shortName: 'モロ',
+      title: '浜辺ののんびり案内人',
+      tagline: 'のんびり浜辺を歩く工房仲間',
+      accent: '#6AC8B9',
+      role: 'opponent'
+    },
+    {
+      id: 'goro',
+      alias: 'goro',
+      name: 'ヤドカリ鍛冶のゴロ',
+      shortName: 'ゴロ',
+      title: '頑固な貝殻クラフトマン',
+      tagline: '巻貝の兜が自慢の熱血ヤドカリ鍛冶',
+      accent: '#E66E45',
+      role: 'opponent'
+    },
+    {
+      id: 'normal',
+      alias: 'hakuto',
+      name: '灯台守のハクト',
+      shortName: 'ハクト',
+      title: '岬の潮目読み',
+      tagline: '潮目を読む落ち着いた番人',
+      accent: '#2B74D8',
+      role: 'opponent'
+    },
+    {
+      id: 'lulu',
+      alias: 'lulu',
+      name: 'クラゲ歌姫のルル',
+      shortName: 'ルル',
+      title: '月夜入り江の歌い手',
+      tagline: '光る傘で潮のリズムを奏でる歌姫',
+      accent: '#A96CE6',
+      role: 'opponent'
+    },
+    {
+      id: 'hard',
+      alias: 'garan',
+      name: '嵐鳥のガラン',
+      shortName: 'ガラン',
+      title: '伝説の大波使い',
+      tagline: '大波と連鎖を操る凄腕',
+      accent: '#4F89A6',
+      role: 'opponent'
+    }
+  ];
+
+  function getCharacter(charId) {
+    for (var i = 0; i < CHARACTERS.length; i++) {
+      if (CHARACTERS[i].id === charId || CHARACTERS[i].alias === charId) {
+        return CHARACTERS[i];
+      }
+    }
+    return CHARACTERS[0];
+  }
+
+  var CPU_LEVELS = {
+    easy: {
+      id: 'easy',
+      charId: 'easy',
+      label: 'やさしい',
+      name: 'ウミウシのモロ',
+      shortName: 'モロ',
+      tagline: 'のんびり浜辺を歩く工房仲間',
+      thinkInterval: 50,
+      moveInterval: 12,
+      depth: 1,
+      checkChain: false,
+      missRate: 0.35,
+      tidePolicy: 'never',
+      numTypes: 5,
+      raiseMaxHeight: 3,
+      raiseProb: 0.08,
+      raiseOnlyWhenNoMatch: true,
+      weights: {
+        cleared: 12,
+        chain: 0,
+        attack: 2,
+        seaweedUnwrap: 2,
+        heightPenalty: 0.8,
+        dangerRelief: 3,
+        pairBonus: 0.4,
+        flatness: 0.1,
+        tideBonus: 0
+      }
+    },
+    goro: {
+      id: 'goro',
+      charId: 'goro',
+      label: 'やややさしい',
+      name: 'ヤドカリ鍛冶のゴロ',
+      shortName: 'ゴロ',
+      tagline: '巻貝の兜が自慢の熱血ヤドカリ鍛冶',
+      thinkInterval: 34,
+      moveInterval: 9,
+      depth: 1,
+      checkChain: true,
+      missRate: 0.22,
+      tidePolicy: 'danger',
+      numTypes: 5,
+      raiseMaxHeight: 5,
+      raiseProb: 0.45,
+      raiseOnlyWhenNoMatch: false,
+      dangerTideRow: 3,
+      weights: {
+        cleared: 11,
+        chain: 34,
+        attack: 24,
+        seaweedUnwrap: 14,
+        heightPenalty: 5,
+        dangerRelief: 20,
+        pairBonus: 2.5,
+        flatness: 0.8,
+        tideBonus: 18
+      }
+    },
+    normal: {
+      id: 'normal',
+      charId: 'normal',
+      label: 'ふつう',
+      name: '灯台守のハクト',
+      shortName: 'ハクト',
+      tagline: '潮目を読む落ち着いた番人',
+      thinkInterval: 24,
+      moveInterval: 7,
+      depth: 1,
+      checkChain: true,
+      missRate: 0.12,
+      tidePolicy: 'danger',
+      numTypes: 5,
+      raiseMaxHeight: 7,
+      raiseProb: 0.85,
+      raiseOnlyWhenNoMatch: false,
+      dangerTideRow: 3,
+      weights: {
+        cleared: 10,
+        chain: 52,
+        attack: 42,
+        seaweedUnwrap: 20,
+        heightPenalty: 8,
+        dangerRelief: 30,
+        pairBonus: 4.5,
+        flatness: 1.4,
+        tideBonus: 30
+      }
+    },
+    lulu: {
+      id: 'lulu',
+      charId: 'lulu',
+      label: 'ややつよい',
+      name: 'クラゲ歌姫のルル',
+      shortName: 'ルル',
+      tagline: '光る傘で潮のリズムを奏でる歌姫',
+      thinkInterval: 16,
+      moveInterval: 5,
+      depth: 2,
+      checkChain: true,
+      missRate: 0.06,
+      tidePolicy: 'chain',
+      numTypes: 6,
+      raiseMaxHeight: 7,
+      raiseProb: 0.85,
+      raiseOnlyWhenNoMatch: false,
+      dangerTideRow: 3,
+      weights: {
+        cleared: 9.5,
+        chain: 64,
+        attack: 50,
+        seaweedUnwrap: 24,
+        heightPenalty: 9.5,
+        dangerRelief: 36,
+        pairBonus: 5.2,
+        flatness: 1.6,
+        tideBonus: 48
+      }
+    },
+    hard: {
+      id: 'hard',
+      charId: 'hard',
+      label: 'つよい',
+      name: '嵐鳥のガラン',
+      shortName: 'ガラン',
+      tagline: '大波と連鎖を操る凄腕',
+      thinkInterval: 10,
+      moveInterval: 4,
+      depth: 2,
+      checkChain: true,
+      missRate: 0.02,
+      tidePolicy: 'chain',
+      numTypes: 6,
+      raiseMaxHeight: 7,
+      raiseProb: 0.9,
+      raiseOnlyWhenNoMatch: false,
+      dangerTideRow: 3,
+      weights: {
+        cleared: 9,
+        chain: 72,
+        attack: 58,
+        seaweedUnwrap: 26,
+        heightPenalty: 11,
+        dangerRelief: 42,
+        pairBonus: 6,
+        flatness: 1.8,
+        tideBonus: 60
+      }
+    }
+  };
+
+  // 5-stage Story Mode progression leading to the Grand Ending
+  var STORY_STAGES = [
+    {
+      stage: 1,
+      difficulty: 'easy',
+      charId: 'easy',
+      location: '朝焼けの浜辺工房',
+      theme: 'dawn',
+      bgmMode: 'battle',
+      introLines: [
+        { speaker: 'easy', text: 'ナギくん、朝一番の波で宝石ストーンがいっぱい流れ着いたよ〜！' },
+        { speaker: 'nagi', text: 'よし！伝説の「しおだま」を磨き上げる旅、まずはモロと肩慣らしだ！' }
+      ],
+      winLines: [
+        { speaker: 'easy', text: 'うわぁ、キラキラ光ってきれい〜！この先の鍛冶場でゴロが待ってるよ。' },
+        { speaker: 'nagi', text: 'ありがとうモロ！次はヤドカリ鍛冶のゴロに挑むぞ！' }
+      ]
+    },
+    {
+      stage: 2,
+      difficulty: 'goro',
+      charId: 'goro',
+      location: '潮風のヤドカリ鍛冶場',
+      theme: 'forge',
+      bgmMode: 'battle',
+      introLines: [
+        { speaker: 'goro', text: 'ガハハ！見習いパンダか！俺の貝殻ハンマーより硬い石が磨けるかな？' },
+        { speaker: 'nagi', text: '見た目より手ごわそう…でも連鎖と潮返しなら負けないよ！' }
+      ],
+      winLines: [
+        { speaker: 'goro', text: 'ぐぬぬ、見事な腕前だ！岬の灯台守ハクトにも通用するかもしれんぞ！' },
+        { speaker: 'nagi', text: 'やった！岬の灯台が見えてきた…ハクトさん、勝負だ！' }
+      ]
+    },
+    {
+      stage: 3,
+      difficulty: 'normal',
+      charId: 'normal',
+      location: '白波の岬灯台',
+      theme: 'lighthouse',
+      bgmMode: 'battle',
+      introLines: [
+        { speaker: 'normal', text: 'ほう、ここまで勝ち上がってきたか。だが潮目を読めぬ者に先はないぞ。' },
+        { speaker: 'nagi', text: 'ハクトさんの灯台みたいに、盤面ぜんぶを見渡して勝ち切ってみせる！' }
+      ],
+      winLines: [
+        { speaker: 'normal', text: '見事じゃ…良い潮の響きを持っておる。月影の入り江へ進むがよい。' },
+        { speaker: 'nagi', text: 'あと二人！夜の入り江からきれいな歌声が聞こえてくる…！' }
+      ]
+    },
+    {
+      stage: 4,
+      difficulty: 'lulu',
+      charId: 'lulu',
+      location: '月影のしおだま入り江',
+      theme: 'moonlight',
+      bgmMode: 'battle',
+      introLines: [
+        { speaker: 'lulu', text: 'ふふ、可愛いお客さま♪ 6色の宝石と月の潮返し、踊りきれるかしら？' },
+        { speaker: 'nagi', text: '6種類のストーン…！でもリズムに乗って必ず崩してみせるよ！' }
+      ],
+      winLines: [
+        { speaker: 'lulu', text: 'すてきな輝き…♪ 嵐の岩場で待つガランにも、あなたの光が届くわ。' },
+        { speaker: 'nagi', text: 'いよいよ最終決戦だ！嵐鳥のガラン、伝説のしおだまを懸けて勝負！' }
+      ]
+    },
+    {
+      stage: 5,
+      difficulty: 'hard',
+      charId: 'hard',
+      location: '嵐を呼ぶ伝説の岩場',
+      theme: 'storm',
+      bgmMode: 'boss',
+      isBoss: true,
+      introLines: [
+        { speaker: 'hard', text: 'よくぞ嵐の頂まで辿り着いた、パンダ職人。我が大波と連鎖に耐えてみせよ！' },
+        { speaker: 'nagi', text: 'みんなの想いを乗せて磨き上げる！これが工房いちばんの「しおだま」だ！' }
+      ],
+      winLines: [
+        { speaker: 'hard', text: '…見事だ！嵐が晴れ、海ぜんたいが黄金のしおだまで満ちてゆく…！' },
+        { speaker: 'nagi', text: 'やったぁ！！ついに伝説のしおだまが完成したよ！！' }
+      ]
+    }
+  ];
+
   var CONFIG = {
     FPS: FPS,
     COLS: 7,
@@ -10,6 +345,9 @@
     INITIAL_ROWS: 5,
     NORMAL_TYPES: 5,
     HARD_TYPES: 6,
+
+    // Online matchmaking Worker endpoint (Cloudflare Workers + Durable Objects)
+    ONLINE_WS_URL: 'wss://pazlu-match.sanc-lifework.workers.dev/ws',
 
     // Timings (in ticks at 60Hz)
     SWAP_TICKS: 4,
@@ -23,6 +361,8 @@
     RISE_SPEEDUP_RATE: 0.08,                // 8%速くなる
     RISE_MIN_TICKS: Math.round(2.5 * FPS),  // 最短2.5秒 = 150刻み
     MANUAL_RISE_TICKS: 12,                  // せり上げ長押し時（0.2秒/段）
+
+    RISE_SPEEDS: RISE_SPEEDS,
 
     // Tide-flip (潮返し)
     TIDE_GAUGE_MAX: 30,
@@ -57,96 +397,12 @@
     SWELL_SHAKE_TICKS: 18,
     TIDE_WAVE_TICKS: 24,
 
-    // CPU budget & difficulty table (仕様書3章)
+    // CPU budget & difficulty table (仕様書3章 + ストーリー用2キャラ追加)
     CPU_TIME_BUDGET_MS: 8,
-    CPU_LEVELS: {
-      easy: {
-        id: 'easy',
-        label: 'やさしい',
-        name: 'ウミウシのモロ',
-        shortName: 'モロ',
-        tagline: 'のんびり浜辺を歩く工房仲間',
-        thinkInterval: 50,
-        moveInterval: 12,
-        depth: 1,
-        checkChain: false,
-        missRate: 0.35,
-        tidePolicy: 'never',
-        numTypes: 5,
-        raiseMaxHeight: 3,
-        raiseProb: 0.08,
-        raiseOnlyWhenNoMatch: true,
-        weights: {
-          cleared: 12,
-          chain: 0,
-          attack: 2,
-          seaweedUnwrap: 2,
-          heightPenalty: 0.8,
-          dangerRelief: 3,
-          pairBonus: 0.4,
-          flatness: 0.1,
-          tideBonus: 0
-        }
-      },
-      normal: {
-        id: 'normal',
-        label: 'ふつう',
-        name: '灯台守のハクト',
-        shortName: 'ハクト',
-        tagline: '潮目を読む落ち着いた番人',
-        thinkInterval: 24,
-        moveInterval: 7,
-        depth: 1,
-        checkChain: true,
-        missRate: 0.12,
-        tidePolicy: 'danger',
-        numTypes: 5,
-        raiseMaxHeight: 7,
-        raiseProb: 0.85,
-        raiseOnlyWhenNoMatch: false,
-        dangerTideRow: 3,
-        weights: {
-          cleared: 10,
-          chain: 52,
-          attack: 42,
-          seaweedUnwrap: 20,
-          heightPenalty: 8,
-          dangerRelief: 30,
-          pairBonus: 4.5,
-          flatness: 1.4,
-          tideBonus: 30
-        }
-      },
-      hard: {
-        id: 'hard',
-        label: 'つよい',
-        name: '嵐鳥のガラン',
-        shortName: 'ガラン',
-        tagline: '大波と連鎖を操る凄腕',
-        thinkInterval: 10,
-        moveInterval: 4,
-        depth: 2,
-        checkChain: true,
-        missRate: 0.02,
-        tidePolicy: 'chain',
-        numTypes: 6,
-        raiseMaxHeight: 7,
-        raiseProb: 0.9,
-        raiseOnlyWhenNoMatch: false,
-        dangerTideRow: 3,
-        weights: {
-          cleared: 9,
-          chain: 72,
-          attack: 58,
-          seaweedUnwrap: 26,
-          heightPenalty: 11,
-          dangerRelief: 42,
-          pairBonus: 6,
-          flatness: 1.8,
-          tideBonus: 60
-        }
-      }
-    },
+    CPU_LEVELS: CPU_LEVELS,
+    CHARACTERS: CHARACTERS,
+    getCharacter: getCharacter,
+    STORY_STAGES: STORY_STAGES,
 
     PLAYER_CHAR: {
       id: 'nagi',
