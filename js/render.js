@@ -27,7 +27,9 @@
         prismFlash: 0,
         cursorVisX: null,
         cursorVisY: null,
-        glintClock: 0
+        glintClock: 0,
+        panicMix: 0,
+        panicPhase: 0
       };
       fxMap.set(canvas, fx);
     }
@@ -874,6 +876,74 @@
     var risePx = (board.tideTimer === 0 && board.dangerTimer === 0)
       ? board.riseProgress * cellSize
       : 0;
+    var ds = (options.dtScale > 0 && options.dtScale < 2.5) ? options.dtScale : 1;
+
+    // Ceiling-near panic detection per column (ignores actively falling/hovering garbage passing row 0)
+    var colPanic = new Array(COLS);
+    var maxColPanic = 0;
+    var riseFrac = (board.tideTimer === 0 && board.dangerTimer === 0) ? (board.riseProgress || 0) : 0;
+    for (var pc = 0; pc < COLS; pc++) {
+      var topSettled = ROWS;
+      if (board.tideTimer === 0 && !board.lost) {
+        for (var pr = 0; pr < ROWS; pr++) {
+          var pcell = board.grid[pr][pc];
+          if (pcell && !pcell.popped && pcell.state !== 'falling' && pcell.state !== 'hover') {
+            topSettled = pr;
+            break;
+          }
+        }
+      }
+      var cpVal = 0;
+      if (topSettled < ROWS) {
+        var headroom = Math.max(0, topSettled - riseFrac);
+        if (headroom <= 0 || (topSettled === 0 && board.dangerTimer > 0)) {
+          cpVal = 1.0;
+        } else if (headroom <= 1.0) {
+          // 1 row or less from ceiling -> strong lively panic bounce
+          cpVal = 0.72 + (1.0 - headroom) * 0.28;
+        } else if (headroom < 1.45) {
+          // Smooth ramp-in as stack rises toward the last open row
+          cpVal = ((1.45 - headroom) / 0.45) * 0.72;
+        }
+      }
+      colPanic[pc] = cpVal;
+      if (cpVal > maxColPanic) maxColPanic = cpVal;
+    }
+
+    var targetPanic = (board.tideTimer === 0 && !board.lost) ? maxColPanic : 0;
+    var kPanicLerp = 1 - Math.pow(targetPanic > fx.panicMix ? 0.78 : 0.82, ds);
+    fx.panicMix += (targetPanic - fx.panicMix) * kPanicLerp;
+    if (fx.panicMix < 0.005 && targetPanic === 0) fx.panicMix = 0;
+
+    var isStopCalmed = board.stopTimer > 0 && !board.lost;
+    if (fx.panicMix > 0.005) {
+      var baseRate = (board.dangerTimer > 0 && !isStopCalmed)
+        ? 0.070
+        : (0.034 + 0.026 * fx.panicMix);
+      fx.panicPhase = (fx.panicPhase + baseRate * (isStopCalmed ? 0.55 : 1.0) * ds) % 10000;
+    }
+
+    // Pulsing danger-column vertical aura behind blocks (also serves as reduced-motion fallback)
+    if (fx.panicMix > 0.02 && board.tideTimer === 0 && !board.lost) {
+      var auraPulse = 0.65 + 0.35 * Math.sin(fx.panicPhase * Math.PI * 2);
+      for (var ac = 0; ac < COLS; ac++) {
+        if (colPanic[ac] <= 0.08) continue;
+        var aAlpha = colPanic[ac] * fx.panicMix * (isStopCalmed ? 0.14 : 0.24) * auraPulse;
+        var colX = originX + shakeX + ac * cellSize;
+        var colGrad = ctx.createLinearGradient(colX, originY, colX, originY + boardH);
+        if (isStopCalmed) {
+          colGrad.addColorStop(0, 'rgba(111, 211, 206, ' + (aAlpha * 1.15).toFixed(3) + ')');
+          colGrad.addColorStop(0.55, 'rgba(111, 211, 206, ' + (aAlpha * 0.4).toFixed(3) + ')');
+          colGrad.addColorStop(1, 'rgba(111, 211, 206, 0)');
+        } else {
+          colGrad.addColorStop(0, 'rgba(255, 92, 77, ' + (aAlpha * 1.35).toFixed(3) + ')');
+          colGrad.addColorStop(0.5, 'rgba(232, 74, 62, ' + (aAlpha * 0.5).toFixed(3) + ')');
+          colGrad.addColorStop(1, 'rgba(232, 74, 62, 0)');
+        }
+        ctx.fillStyle = colGrad;
+        ctx.fillRect(colX, originY, cellSize, boardH);
+      }
+    }
 
     // Subtle swap motion-blur glow trail behind actively swapping pair
     if (!reduced && !isCompact && fx.swapTrails.length > 0) {
@@ -946,6 +1016,48 @@
           scaleX *= 1 + damp * 0.16;
           scaleY *= 1 - damp * 0.15;
           py += damp * cellSize * 0.07;
+        }
+
+        // Ceiling-near anxious bounce across the whole stack (stronger & jittering on endangered columns)
+        if (!reduced && cell.state === 'idle' && fx.panicMix > 0.01) {
+          var isColHot = colPanic[c] > 0.25;
+          var cellUrg = Math.max(fx.panicMix * 0.68, colPanic[c] * fx.panicMix);
+          if (isStopCalmed) cellUrg *= 0.42;
+
+          // Subtle wave propagation across columns & up the stack so the whole board bounces organically
+          var rawPhase = fx.panicPhase - c * 0.11 - (ROWS - 1 - r) * 0.026;
+          var cyc = rawPhase - Math.floor(rawPhase); // [0, 1)
+          var pSquash = 0;
+          var pHop = 0;
+          if (cyc < 0.34) {
+            // Anticipation squash (crouch down before springing up)
+            var uSq = Math.sin((cyc / 0.34) * Math.PI);
+            pSquash = uSq;
+            pHop = -0.18 * uSq;
+          } else {
+            // Elastic upward hop & stretch
+            var vHop = Math.sin(((cyc - 0.34) / 0.66) * Math.PI);
+            pSquash = -0.68 * vHop;
+            pHop = vHop;
+          }
+
+          var amp = cellUrg * (isColHot ? 1.0 : 0.74);
+          var sqAmt = pSquash * amp * 0.118;
+          var pScaleX = 1 + sqAmt;
+          var pScaleY = 1 - sqAmt * 1.08;
+          scaleX *= pScaleX;
+          scaleY *= pScaleY;
+
+          // Anchor squash near bottom edge & cap upward hop on top rows so row-0 blocks squish against ceiling
+          var topCap = (r === 0) ? 0.22 : (r === 1 ? Math.max(0.38, 1 - riseFrac * 0.62) : 1.0);
+          py -= pHop * amp * cellSize * 0.14 * topCap;
+          py += (1 - pScaleY) * cellSize * 0.42;
+
+          // Frantic horizontal micro-shiver when danger is imminent (paused while STOP holds)
+          if (!isStopCalmed && (isColHot || board.dangerTimer > 0)) {
+            var jitterAmp = cellSize * 0.036 * cellUrg * (isColHot ? 1.0 : 0.45);
+            px += Math.sin(fx.panicPhase * Math.PI * 6 + c * 2.1 + r * 1.3) * jitterAmp;
+          }
         }
 
         var flashing = cell.state === 'matching' || cell.state === 'clearing';
