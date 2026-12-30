@@ -1460,17 +1460,17 @@ button:disabled {
     padding: 5px 2px;
   }
 
-  /* ---- Maximized Playfield Battle Screen ---- */
+  /* ---- Maximized Playfield Battle Screen (Side-Edge Chibi Characters + Full-Size Board) ---- */
   .battle-screen {
     height: 100%;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 3px;
+    gap: 2px;
   }
 
   .battle-topbar {
-    padding: 1px 5px;
+    padding: 0 4px;
     margin-bottom: 0;
     gap: 4px;
     flex: none;
@@ -1506,23 +1506,28 @@ button:disabled {
   }
 
   .battle-layout {
+    position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 50px;
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 54px minmax(0, 1fr);
     grid-template-areas:
-      "center opp"
-      "player player";
-    gap: 3px 5px;
+      "center"
+      "player";
+    gap: 3px;
     align-items: center;
     flex: 1 1 auto;
     min-height: 0;
   }
 
-  /* Ultra-compact top arena strip (~84px total) to maximize player board area */
+  /* Full-width 54px Edge-Character Strip: P1 Chibi at Far Left, P2 Chibi at Far Right */
   .center-column {
     grid-area: center;
-    padding: 3px 5px;
-    gap: 2px;
+    position: relative;
+    padding: 0;
+    gap: 0;
+    height: 54px;
+    background: transparent;
+    border: none;
     border-radius: 10px;
   }
 
@@ -1531,26 +1536,41 @@ button:disabled {
   }
 
   .stage-wrap {
-    gap: 3px;
+    position: relative;
+    width: 100%;
+    height: 54px;
+    gap: 0;
   }
 
   .battle-stage-canvas {
+    width: 100%;
     height: 54px;
-    border-radius: 8px;
+    border-radius: 10px;
   }
 
+  /* Centered score & attack notice overlaid cleanly between left & right characters */
   .stage-status-strip {
-    flex-direction: row;
+    position: absolute;
+    left: 56px;
+    right: 88px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: auto;
+    display: flex;
+    flex-direction: column;
     align-items: center;
-    justify-content: space-between;
-    gap: 6px;
+    justify-content: center;
+    gap: 2px;
+    pointer-events: none;
   }
 
   .stage-score-row {
     width: auto;
-    flex: none;
-    gap: 4px;
-    padding: 0 2px;
+    justify-content: center;
+    gap: 5px;
+    padding: 0 6px;
+    background: rgba(8, 22, 30, 0.56);
+    border-radius: 999px;
   }
 
   .wins-dots {
@@ -1559,24 +1579,34 @@ button:disabled {
   }
 
   .vs-mark {
-    font-size: 0.66rem;
+    font-size: 0.64rem;
   }
 
   .attack-notice {
-    flex: 1 1 auto;
     width: auto;
-    font-size: 0.68rem;
-    padding: 2px 6px;
-    min-height: 20px;
-    border-radius: 6px;
+    max-width: 100%;
+    font-size: 0.66rem;
+    padding: 1px 8px;
+    min-height: 18px;
+    border-radius: 999px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
+  .attack-notice.is-calm {
+    background: rgba(8, 22, 30, 0.62);
+    color: var(--sand);
+  }
+
+  /* Compact opponent mini-board tucked cleanly beside the right-edge opponent character */
   .board-column-opp {
-    grid-area: opp;
-    gap: 2px;
+    position: absolute;
+    top: 2px;
+    right: 55px;
+    z-index: 3;
+    gap: 1px;
+    pointer-events: none;
   }
 
   .board-column-opp .board-header {
@@ -1584,14 +1614,15 @@ button:disabled {
   }
 
   .board-column-opp .board-canvas {
-    width: 46px;
-    height: 76px;
-    border-radius: 5px;
+    width: 26px;
+    height: 44px;
+    border-radius: 4px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
   }
 
   .board-column-opp .tide-meter {
-    width: 46px;
-    height: 6px;
+    width: 26px;
+    height: 4px;
     border-width: 1px;
   }
 
@@ -1599,13 +1630,13 @@ button:disabled {
     display: none;
   }
 
-  /* Hero player board: Expanded to fill almost full mobile height & width! */
+  /* Ultra-Large Hero Player Board: Fills ~92-95% of mobile viewport width! */
   .board-column-player {
     grid-area: player;
-    gap: 3px;
+    gap: 2px;
     justify-content: center;
-    --p1-max-h: clamp(260px, calc(100dvh - 230px), 620px);
-    --p1-w: min(calc(100vw - 10px), calc(var(--p1-max-h) * 7 / 13));
+    --p1-max-h: clamp(290px, calc(100dvh - 178px), 680px);
+    --p1-w: min(calc(100vw - 8px), calc(var(--p1-max-h) * 7 / 13));
   }
 
   .board-column-player .board-header {
@@ -1615,29 +1646,29 @@ button:disabled {
   .board-column-player .board-canvas {
     width: var(--p1-w);
     height: calc(var(--p1-w) * 13 / 7);
-    border-radius: 9px;
+    border-radius: 8px;
   }
 
   .board-column-player .tide-meter {
     width: var(--p1-w);
-    height: 15px;
+    height: 14px;
   }
 
   .board-column-player .tide-meter-text {
-    font-size: 0.66rem;
+    font-size: 0.64rem;
   }
 
   /* Ergonomic Thumb-Zone Dock:
      - LEFT (Left-thumb sweet spot): Large ▲ 押上げ (holdable while right thumb swipes!)
-     - CENTER: Compact ⇄ 入替 (10px gap per Fitts's Law)
-     - RIGHT (Right-thumb reach): 〜 潮返し (shows live gauge fill & glows when ready!) */
+     - CENTER: Compact ⇄ 入替
+     - RIGHT: 〜 潮返し (shows live gauge fill & glows when ready!) */
   .action-round-bar {
     margin-top: 0;
-    padding: 4px 5px calc(3px + env(safe-area-inset-bottom, 0px));
+    padding: 3px 4px calc(2px + env(safe-area-inset-bottom, 0px));
     background: linear-gradient(180deg, rgba(16, 40, 52, 0.94), rgba(8, 22, 30, 0.98));
     border: 1.5px solid rgba(233, 220, 195, 0.24);
-    border-radius: 15px;
-    gap: 9px;
+    border-radius: 14px;
+    gap: 8px;
     width: 100%;
     flex: none;
   }
@@ -1646,22 +1677,22 @@ button:disabled {
     flex-direction: row;
     gap: 5px;
     width: auto;
-    height: 52px;
+    height: 48px;
     min-width: 70px;
-    min-height: 52px;
-    border-radius: 13px;
+    min-height: 48px;
+    border-radius: 12px;
     font-size: 0.9rem;
     letter-spacing: 0.03em;
     padding: 0 8px;
   }
 
   .btn-round-raise {
-    flex: 1.6 1 0;
+    flex: 1.65 1 0;
     font-size: 0.98rem;
   }
 
   .btn-round-swap {
-    flex: 0.9 1 0;
+    flex: 0.88 1 0;
     font-size: 0.86rem;
   }
 

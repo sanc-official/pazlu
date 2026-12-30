@@ -736,16 +736,12 @@
 
     if (b0.incomingAttack > 0) {
       var sec0 = (b0.incomingTimer / CONFIG.FPS).toFixed(1);
-      var sw0 = Math.min(CONFIG.MAX_SWELL_ROWS, Math.floor(b0.incomingAttack / CONFIG.ATTACK_PER_SWELL));
       els.attackNotice.className = 'attack-notice is-incoming-p1';
-      els.attackNotice.textContent = '◀ 予告 ' + b0.incomingAttack + '（封印' + (b0.incomingAttack * 2) +
-        (sw0 > 0 ? '・うねり' + sw0 : '') + '）' + sec0 + 's';
+      els.attackNotice.textContent = '◀ お邪魔 ' + (b0.incomingAttack * CONFIG.SEAWEED_PER_ATTACK) + '個 ' + sec0 + 's';
     } else if (b1.incomingAttack > 0) {
       var sec1 = (b1.incomingTimer / CONFIG.FPS).toFixed(1);
-      var sw1 = Math.min(CONFIG.MAX_SWELL_ROWS, Math.floor(b1.incomingAttack / CONFIG.ATTACK_PER_SWELL));
       els.attackNotice.className = 'attack-notice is-incoming-p2';
-      els.attackNotice.textContent = '予告 ' + b1.incomingAttack + '（封印' + (b1.incomingAttack * 2) +
-        (sw1 > 0 ? '・うねり' + sw1 : '') + '）' + sec1 + 's ▶';
+      els.attackNotice.textContent = 'お邪魔 ' + (b1.incomingAttack * CONFIG.SEAWEED_PER_ATTACK) + '個 ' + sec1 + 's ▶';
     } else {
       els.attackNotice.className = 'attack-notice is-calm';
       els.attackNotice.textContent = (Core.isBoardPinch(b0) || Core.isBoardPinch(b1))

@@ -802,56 +802,81 @@
   function applyAttackToBoard(board, attackValue) {
     if (attackValue <= 0 || board.lost) return { swellRows: 0, seaweedAdded: 0 };
 
-    // 1. Swell (うねり): 1 row per 4 attack, max 3 rows at once
-    var swellRows = Math.min(CONFIG.MAX_SWELL_ROWS, Math.floor(attackValue / CONFIG.ATTACK_PER_SWELL));
-    var actualSwell = 0;
-    for (var s = 0; s < swellRows; s++) {
-      if (pushNextRow(board)) {
-        actualSwell++;
-      } else {
-        break;
+    // Drop garbage (seaweed-sealed) blocks from the top into empty cells ONLY.
+    // Existing blocks keep their exact positions, types, and order untouched!
+    var targetDrops = attackValue * CONFIG.SEAWEED_PER_ATTACK;
+    var added = 0;
+
+    // Count contiguous empty cells from the top (row 0 downward) per column
+    var freeCounts = new Array(CONFIG.COLS);
+    var placedInCol = new Array(CONFIG.COLS);
+    for (var c = 0; c < CONFIG.COLS; c++) {
+      var free = 0;
+      for (var r = 0; r < CONFIG.ROWS; r++) {
+        if (board.grid[r][c] === null && !isSwapOccupied(board, r, c)) {
+          free++;
+        } else {
+          break;
+        }
       }
-    }
-    if (swellRows > 0) {
-      board.swellShakeTimer = CONFIG.SWELL_SHAKE_TICKS;
-      board.lastEvents.push({ type: 'swell', rows: actualSwell, requested: swellRows });
+      freeCounts[c] = free;
+      placedInCol[c] = 0;
     }
 
-    // 2. Seaweed (海藻): 2 per attack value, randomly picked starting from upper rows
-    var targetSeaweed = attackValue * CONFIG.SEAWEED_PER_ATTACK;
-    var added = 0;
-    for (var r = 0; r < CONFIG.ROWS && added < targetSeaweed; r++) {
-      var eligibleCols = [];
-      for (var c = 0; c < CONFIG.COLS; c++) {
-        var cell = board.grid[r][c];
-        if (cell && !cell.seaweed &&
-            cell.state !== 'matching' && cell.state !== 'clearing' && cell.state !== 'swapping') {
-          eligibleCols.push(c);
+    // Distribute drops evenly row-by-row from the top across columns with free space
+    var maxLayer = CONFIG.ROWS;
+    for (var layer = 0; layer < maxLayer && added < targetDrops; layer++) {
+      var cols = [];
+      for (var c2 = 0; c2 < CONFIG.COLS; c2++) {
+        if (placedInCol[c2] < freeCounts[c2]) {
+          cols.push(c2);
         }
       }
+      if (cols.length === 0) break;
+
       // Fisher-Yates shuffle using seeded PRNG
       if (board.rng) {
-        for (var i = eligibleCols.length - 1; i > 0; i--) {
+        for (var i = cols.length - 1; i > 0; i--) {
           var j = board.rng.nextInt(i + 1);
-          var tmp = eligibleCols[i];
-          eligibleCols[i] = eligibleCols[j];
-          eligibleCols[j] = tmp;
+          var tmp = cols[i];
+          cols[i] = cols[j];
+          cols[j] = tmp;
         }
       }
-      for (var k = 0; k < eligibleCols.length && added < targetSeaweed; k++) {
-        board.grid[r][eligibleCols[k]].seaweed = true;
+
+      for (var k = 0; k < cols.length && added < targetDrops; k++) {
+        var col = cols[k];
+        var dropRow = placedInCol[col];
+        var randType = board.rng ? board.rng.nextInt(board.numTypes) : ((col + layer) % board.numTypes);
+        // Spawn as falling from top; if resting directly on support, stepGravity settles it cleanly
+        var supportedBelow = (dropRow + 1 >= CONFIG.ROWS) ||
+          (board.grid[dropRow + 1][col] !== null && board.grid[dropRow + 1][col].state !== 'falling');
+        board.grid[dropRow][col] = createCell(randType, {
+          seaweed: true,
+          state: supportedBelow ? 'idle' : 'falling',
+          timer: 0,
+          chainFlag: false
+        });
+        placedInCol[col]++;
         added++;
       }
+    }
+
+    // Heavy attacks (4+) still trigger dramatic impact shake without shifting/scrambling existing rows
+    var swellImpact = Math.min(CONFIG.MAX_SWELL_ROWS, Math.floor(attackValue / CONFIG.ATTACK_PER_SWELL));
+    if (swellImpact > 0) {
+      board.swellShakeTimer = CONFIG.SWELL_SHAKE_TICKS;
+      board.lastEvents.push({ type: 'swell', rows: 0, requested: swellImpact });
     }
     if (added > 0) {
       board.lastEvents.push({ type: 'seaweedAdded', count: added });
     }
-    if (added > 0 || actualSwell > 0) {
+    if (added > 0 || swellImpact > 0) {
       board.damageTimer = 44;
       board.damageStrength = Math.min(3, Math.max(1, Math.ceil(attackValue / 2)));
-      board.lastEvents.push({ type: 'damage', value: attackValue, seaweed: added, swell: actualSwell });
+      board.lastEvents.push({ type: 'damage', value: attackValue, seaweed: added, swell: 0 });
     }
-    return { swellRows: actualSwell, seaweedAdded: added };
+    return { swellRows: 0, seaweedAdded: added };
   }
 
   // Step a single board by 1 tick (60Hz). Returns emitted attack value for this tick.

@@ -540,4 +540,37 @@ test('新機能: 押上げスピード(遅・中・早)・着地イベント・�
     assert.ok(CONFIG.CPU_LEVELS[st.difficulty], `ステージ${st.stage}のCPU定義が存在する`);
     assert.ok(st.introLines.length >= 2 && st.winLines.length >= 2, `ステージ${st.stage}に会話がある`);
   }
+
+  // 5. お邪魔ブロックが上から落ちてきても、元のブロックの位置・種類・並び・海藻状態が一切変わらない
+  const bAtk = Core.createBoard({ seed: 202, empty: true });
+  loadLayout(bAtk, [
+    '0123401',
+    '2340123',
+    '4012340'
+  ]);
+  const beforeOrig = [];
+  for (let r = CONFIG.ROWS - 3; r < CONFIG.ROWS; r++) {
+    for (let c = 0; c < CONFIG.COLS; c++) {
+      beforeOrig.push({ r, c, type: bAtk.grid[r][c].type, seaweed: bAtk.grid[r][c].seaweed });
+    }
+  }
+  const atkRes = Core.applyAttackToBoard(bAtk, 4); // 8個のお邪魔ブロックが上から落下
+  assert.equal(atkRes.seaweedAdded, 8, '攻撃値4で8個のお邪魔ブロックが生成される');
+  runUntilQuiet(bAtk, 120);
+
+  // 元の下3段の全21マスが位置・種類・海藻なしのまま完全不変であること
+  for (const orig of beforeOrig) {
+    const cell = bAtk.grid[orig.r][orig.c];
+    assert.ok(cell !== null, `元のブロック (${orig.r},${orig.c}) が消えていない`);
+    assert.equal(cell.type, orig.type, `元のブロック (${orig.r},${orig.c}) の種類が変わっていない`);
+    assert.equal(cell.seaweed, false, `元のブロック (${orig.r},${orig.c}) がお邪魔に上書きされていない`);
+  }
+  // その上に8個のお邪魔ブロック（seaweed=true）が着地していること
+  let garbageCount = 0;
+  for (let r = 0; r < CONFIG.ROWS - 3; r++) {
+    for (let c = 0; c < CONFIG.COLS; c++) {
+      if (bAtk.grid[r][c] && bAtk.grid[r][c].seaweed) garbageCount++;
+    }
+  }
+  assert.equal(garbageCount, 8, '8個のお邪魔ブロックが元のブロックの上にそのまま着地している');
 });

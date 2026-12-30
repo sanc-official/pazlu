@@ -759,7 +759,7 @@
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    var borderPad = isCompact ? 3 : (cssW < 340 ? 4 : 6);
+    var borderPad = isCompact ? 2 : (cssW < 370 ? 3 : 6);
     var innerW = cssW - borderPad * 2;
     var innerH = cssH - borderPad * 2;
     var cellSize = Math.min(innerW / COLS, innerH / (ROWS + 1));
@@ -2963,18 +2963,22 @@
     var s0 = resolveAnimState(b0, p1Win, p1Lose);
     var s1 = resolveAnimState(b1, p1Lose, p1Win);
 
-    var unit = Math.min(cssW / 185, cssH / 84);
-    var footY = floorY + 7 * unit;
-    var p1X = cssW * 0.25;
-    var p2X = cssW * 0.75;
+    var isWideStrip = (cssW / Math.max(1, cssH)) >= 4.0;
+    var unit = isWideStrip
+      ? Math.min(cssW / 240, cssH / 64)
+      : Math.min(cssW / 185, cssH / 84);
+    var footY = isWideStrip ? (floorY + 6 * unit) : (floorY + 7 * unit);
+    var edgeInset = Math.max(26, cssH * 0.50);
+    var p1X = isWideStrip ? edgeInset : (cssW * 0.25);
+    var p2X = isWideStrip ? (cssW - edgeInset) : (cssW * 0.75);
 
     if (b1.incomingAttack > 0) {
       var p12 = 1 - (b1.incomingTimer / CONFIG.ATTACK_WARNING_TICKS);
-      drawAttackOrb(ctx, p1X, p2X, footY - 28 * unit, p12, '#6FD3CE', '#FFF5B8', unit);
+      drawAttackOrb(ctx, p1X, p2X, footY - 26 * unit, p12, '#6FD3CE', '#FFF5B8', unit);
     }
     if (b0.incomingAttack > 0) {
       var p21 = 1 - (b0.incomingTimer / CONFIG.ATTACK_WARNING_TICKS);
-      drawAttackOrb(ctx, p2X, p1X, footY - 28 * unit, p21, '#FF6B5A', '#FFE37A', unit);
+      drawAttackOrb(ctx, p2X, p1X, footY - 26 * unit, p21, '#FF6B5A', '#FFE37A', unit);
     }
 
     drawChibiFighter(ctx, p1CharId, p1X, footY, unit, 1, {
