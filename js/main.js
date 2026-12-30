@@ -696,6 +696,8 @@
         audio.playSwell();
       } else if (ev.type === 'offset') {
         audio.playOffset();
+      } else if (ev.type === 'stopExtend' && isPlayer) {
+        audio.playStopExtend();
       }
     }
   }
@@ -945,7 +947,8 @@
       for (var i = 0; i < b0.lastEvents.length; i++) {
         var ev = b0.lastEvents[i];
         if (ev.type === 'pop' || ev.type === 'match' || ev.type === 'tideFlipStart' ||
-            ev.type === 'damage' || ev.type === 'swell' || ev.type === 'offset') {
+            ev.type === 'damage' || ev.type === 'swell' || ev.type === 'offset' ||
+            ev.type === 'stopExtend') {
           relay.push(ev);
         }
       }

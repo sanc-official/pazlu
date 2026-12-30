@@ -45,6 +45,23 @@
     return 0;
   }
 
+  // STOP ticks awarded for offensive clears (4+ simultaneous or 2+ chain), boosted near/at ceiling
+  function calcStopTicks(clearedCount, chainCount, hasChainFlag, atTop, isPinch) {
+    var base = 0;
+    if (clearedCount >= 6) base += CONFIG.STOP_SIM_6PLUS_TICKS || 270;
+    else if (clearedCount === 5) base += CONFIG.STOP_SIM_5_TICKS || 180;
+    else if (clearedCount === 4) base += CONFIG.STOP_SIM_4_TICKS || 120;
+
+    if (hasChainFlag && chainCount >= 2) {
+      if (chainCount >= 4) base += CONFIG.STOP_CHAIN_4PLUS_TICKS || 270;
+      else if (chainCount === 3) base += CONFIG.STOP_CHAIN_3_TICKS || 210;
+      else base += CONFIG.STOP_CHAIN_2_TICKS || 150;
+    }
+    if (base <= 0) return 0;
+    var mult = atTop ? (CONFIG.STOP_TOP_MULT || 1.5) : (isPinch ? (CONFIG.STOP_PINCH_MULT || 1.25) : 1.0);
+    return Math.round(base * mult);
+  }
+
   function createCell(type, opts) {
     opts = opts || {};
     return {
@@ -200,6 +217,7 @@
       incomingTimer: 0,
       swellShakeTimer: 0,
 
+      stopTimer: 0,          // STOP ticks freezing rising & ceiling danger countdown
       dangerTimer: 0,        // 0..180
       lost: false,
 
@@ -267,6 +285,7 @@
       incomingAttack: board.incomingAttack,
       incomingTimer: board.incomingTimer,
       swellShakeTimer: 0,
+      stopTimer: board.stopTimer || 0,
       dangerTimer: board.dangerTimer,
       lost: board.lost,
       expressionTimer: 0,
@@ -748,6 +767,22 @@
         board.expressionState = 'attack';
         board.expressionTimer = 45;
         board.attackAnimTimer = 34;
+
+        // Extend STOP timer on offensive clears (4+ simultaneous or 2+ chain)
+        if (!board.isSimulation) {
+          var atTop = hasTopRowGlass(board);
+          var pinch = atTop || isBoardPinch(board);
+          var stopAdd = calcStopTicks(matched.length, board.chainCount, hasChainFlag, atTop, pinch);
+          if (stopAdd > 0) {
+            var maxStop = CONFIG.STOP_MAX_TICKS || 900;
+            board.stopTimer = Math.min(maxStop, (board.stopTimer || 0) + stopAdd);
+            board.lastEvents.push({
+              type: 'stopExtend',
+              addedTicks: stopAdd,
+              totalTicks: board.stopTimer
+            });
+          }
+        }
       }
 
       var groupId = board.nextMatchGroupId++;
@@ -942,6 +977,7 @@
     stepSwaps(board);
 
     // 4. Match groups (flashing -> popping -> removal & seaweed unwrap)
+    var hadMatchGroups = board.matchGroups.length > 0;
     var clearAffectedCols = {};
     stepMatchGroups(board, clearAffectedCols);
 
@@ -954,34 +990,48 @@
     // 7. Clear stale chain flags on settled idle cells & reset chain if board is quiet
     stepChainResetAndCleanup(board);
 
-    // 8. Rising & ceiling danger timer (skipped in simulation mode where rising isn't simulated)
-    var isClearing = board.matchGroups.length > 0;
+    // 8. Rising, STOP freeze & ceiling danger timer (skipped in simulation mode)
+    // Active clears (including the completion tick) and in-flight chains pause both STOP decay and rising
+    var isClearing = hadMatchGroups || board.matchGroups.length > 0 || board.chainCount > 0;
     var isTideFlip = board.tideTimer > 0;
     if (!board.isSimulation) {
       if (!isTideFlip && !isClearing) {
         if (hasTopRowGlass(board)) {
           board.riseProgress = 0;
-          board.dangerTimer++;
-          if (board.dangerTimer >= CONFIG.DANGER_GRACE_TICKS) {
-            board.lost = true;
-            board.lastEvents.push({ type: 'lose' });
+          if (board.stopTimer > 0) {
+            // STOP freezes ceiling game-over countdown so offensive clears extend survival!
+            board.stopTimer--;
+          } else {
+            board.dangerTimer++;
+            if (board.dangerTimer >= CONFIG.DANGER_GRACE_TICKS) {
+              board.lost = true;
+              board.lastEvents.push({ type: 'lose' });
+            }
           }
         } else {
           board.dangerTimer = 0;
           if (!input.disableRise) {
-            var autoTicks = getAutoRiseTicksPerRow(board.elapsedTicks);
-            var delta;
-            if (board.riseSpeed && board.riseSpeed !== 'normal') {
-              delta = input.raise
-                ? (1 / (board.manualRiseTicks || CONFIG.MANUAL_RISE_TICKS))
-                : ((board.riseRateMultiplier || 1) / autoTicks);
-            } else {
-              delta = input.raise ? (1 / CONFIG.MANUAL_RISE_TICKS) : (1 / autoTicks);
+            if (input.raise) {
+              // Intentional manual raise cancels STOP early when not touching ceiling
+              board.stopTimer = 0;
             }
-            board.riseProgress += delta;
-            if (board.riseProgress >= 1) {
-              board.riseProgress = 0;
-              pushNextRow(board, Boolean(input.raise));
+            if (board.stopTimer > 0) {
+              board.stopTimer--;
+            } else {
+              var autoTicks = getAutoRiseTicksPerRow(board.elapsedTicks);
+              var delta;
+              if (board.riseSpeed && board.riseSpeed !== 'normal') {
+                delta = input.raise
+                  ? (1 / (board.manualRiseTicks || CONFIG.MANUAL_RISE_TICKS))
+                  : ((board.riseRateMultiplier || 1) / autoTicks);
+              } else {
+                delta = input.raise ? (1 / CONFIG.MANUAL_RISE_TICKS) : (1 / autoTicks);
+              }
+              board.riseProgress += delta;
+              if (board.riseProgress >= 1) {
+                board.riseProgress = 0;
+                pushNextRow(board, Boolean(input.raise));
+              }
             }
           }
         }
@@ -1230,6 +1280,7 @@
       elapsedTicks: board.elapsedTicks,
       incomingAttack: board.incomingAttack,
       incomingTimer: board.incomingTimer,
+      stopTimer: board.stopTimer || 0,
       dangerTimer: board.dangerTimer,
       lost: board.lost
     });
@@ -1267,6 +1318,7 @@
       tt: board.tideTimer,
       tw: board.tideWaveTimer,
       rp: Math.round(board.riseProgress * 1000) / 1000,
+      st: board.stopTimer || 0,
       dt: board.dangerTimer,
       sh: board.swellShakeTimer,
       at: board.attackAnimTimer,
@@ -1321,6 +1373,7 @@
     board.tideTimer = snap.tt || 0;
     board.tideWaveTimer = snap.tw || 0;
     board.riseProgress = snap.rp || 0;
+    board.stopTimer = snap.st || 0;
     board.dangerTimer = snap.dt || 0;
     board.swellShakeTimer = snap.sh || 0;
     board.attackAnimTimer = snap.at || 0;
@@ -1338,6 +1391,7 @@
     createRng: createRng,
     calcSimAttack: calcSimAttack,
     calcChainAttack: calcChainAttack,
+    calcStopTicks: calcStopTicks,
     createCell: createCell,
     cloneCell: cloneCell,
     createEmptyGrid: createEmptyGrid,

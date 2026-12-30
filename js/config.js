@@ -387,8 +387,17 @@
     },
     CHAIN_ATTACK_5PLUS_STEP: 3,
 
-    // Win / Lose
+    // Win / Lose & STOP time (パネルでポン式の攻撃消しによるSTOP延長)
     DANGER_GRACE_TICKS: 3 * FPS,            // 3秒 = 180刻み
+    STOP_SIM_4_TICKS: Math.round(2.0 * FPS),
+    STOP_SIM_5_TICKS: Math.round(3.0 * FPS),
+    STOP_SIM_6PLUS_TICKS: Math.round(4.5 * FPS),
+    STOP_CHAIN_2_TICKS: Math.round(2.5 * FPS),
+    STOP_CHAIN_3_TICKS: Math.round(3.5 * FPS),
+    STOP_CHAIN_4PLUS_TICKS: Math.round(4.5 * FPS),
+    STOP_PINCH_MULT: 1.25,                  // ピンチ時は1.25倍
+    STOP_TOP_MULT: 1.5,                     // 天井タッチ時は1.5倍
+    STOP_MAX_TICKS: 15 * FPS,               // STOP最大15秒
     TARGET_WINS: 2,
     COUNTDOWN_TICKS: 3 * FPS,               // 開始前の3カウント
     PINCH_TOP_ROW: 2,                       // 上から3段目(index 2)到達でピンチ表現

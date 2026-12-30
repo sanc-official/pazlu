@@ -1239,6 +1239,11 @@
       playTone(1318, 1568, 0.15, 'sine', 0.24, 0.04, { reverb: 0.45, delaySend: 0.3, pan: 0.2 });
     }
 
+    function playStopExtend() {
+      playTone(988, 1318, 0.09, 'sine', 0.17, 0, { reverb: 0.32, pan: 0.12 });
+      playTone(1568, 1760, 0.11, 'triangle', 0.13, 0.035, { reverb: 0.42, pan: -0.12 });
+    }
+
     function playCountdown(isGo) {
       if (isGo) {
         playTone(880, 1046, 0.24, 'triangle', 0.34, 0, { reverb: 0.4 });
@@ -1312,6 +1317,7 @@
       playDamage: playDamage,
       playSwell: playSwell,
       playOffset: playOffset,
+      playStopExtend: playStopExtend,
       playCountdown: playCountdown,
       playWin: playWin,
       playLose: playLose

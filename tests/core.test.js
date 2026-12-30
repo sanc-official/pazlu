@@ -574,3 +574,131 @@ test('新機能: 押上げスピード(遅・中・早)・着地イベント・�
   }
   assert.equal(garbageCount, 8, '8個のお邪魔ブロックが元のブロックの上にそのまま着地している');
 });
+
+// =====================================================================
+// 新機能検証: 攻撃消し（4個消し・6個消し・連鎖）によるSTOP秒数延長と天井タッチ延命
+// =====================================================================
+test('新機能: 攻撃消し(4個/6個/連鎖)でSTOP秒数が伸び、天井タッチ時の負けカウントとせり上がりが停滞する', () => {
+  // Helper: fill col 6 all the way to ceiling (row 0) with alternating non-matching pieces
+  function fillCeilingPillar(board, col) {
+    for (let r = 0; r < CONFIG.ROWS; r++) {
+      board.grid[r][col] = Core.createCell((r % 2 === 0) ? 4 : 3);
+    }
+  }
+
+  // 1. 天井タッチ中: 3個単発消しでは STOP は増えない
+  {
+    const b = Core.createBoard({ seed: 301, empty: true });
+    fillCeilingPillar(b, 6);
+    b.grid[11][0] = Core.createCell(0);
+    b.grid[11][1] = Core.createCell(0);
+    b.grid[11][2] = Core.createCell(0);
+    Core.stepBoard(b, {});
+    assert.equal(b.stopTimer, 0, '3個単発消しではSTOP秒数は増えない');
+  }
+
+  // 2. 天井タッチ中: 4個消しで STOP が伸び、消去完了後も STOP 秒数の間 dangerTimer が停滞する
+  {
+    const b = Core.createBoard({ seed: 302, empty: true });
+    fillCeilingPillar(b, 6);
+    b.grid[11][0] = Core.createCell(0);
+    b.grid[11][1] = Core.createCell(0);
+    b.grid[11][2] = Core.createCell(0);
+    b.grid[11][3] = Core.createCell(0);
+    Core.stepBoard(b, {});
+    const stopAfter4 = b.stopTimer;
+    assert.equal(stopAfter4, Math.round(CONFIG.STOP_SIM_4_TICKS * CONFIG.STOP_TOP_MULT), '天井タッチ中の4個消しで1.5倍のSTOPが付与される');
+    assert.ok(b.lastEvents.some((e) => e.type === 'stopExtend'), 'stopExtendイベントが発火する');
+
+    // Finish clearing 4 pieces (during clearing, stopTimer does not decay)
+    let safety = 0;
+    while (b.matchGroups.length > 0 && safety < 200) {
+      Core.stepBoard(b, {});
+      safety++;
+    }
+    assert.equal(b.stopTimer, stopAfter4, '消去アニメ中はSTOP秒数が減らない');
+    assert.equal(b.dangerTimer, 0, '消去中は天井負けカウントが進まない');
+
+    // Advance stopAfter4 ticks while still touching ceiling -> dangerTimer MUST remain 0!
+    for (let t = 0; t < stopAfter4; t++) {
+      Core.stepBoard(b, {});
+    }
+    assert.equal(b.stopTimer, 0, 'STOP秒数ちょうど消費した');
+    assert.equal(b.dangerTimer, 0, 'STOP継続中は天井負けカウントが完全に停滞する');
+    assert.equal(b.lost, false, 'STOP中は負けない');
+
+    // Next tick after STOP expires -> dangerTimer starts ticking
+    Core.stepBoard(b, {});
+    assert.equal(b.dangerTimer, 1, 'STOP終了後に天井負けカウントが再開する');
+  }
+
+  // 2b. 天井タッチで負けカウント進行中(dangerTimer=90)でも、4個消しを決めたらSTOP秒数だけ完全停滞して延命する
+  {
+    const b = Core.createBoard({ seed: 3022, empty: true });
+    fillCeilingPillar(b, 6);
+    b.dangerTimer = 90; // すでに1.5秒経過した危機状態
+    b.grid[11][0] = Core.createCell(2);
+    b.grid[11][1] = Core.createCell(2);
+    b.grid[11][2] = Core.createCell(2);
+    b.grid[11][3] = Core.createCell(2);
+    Core.stepBoard(b, {});
+    const stopAfter4 = b.stopTimer;
+    assert.equal(stopAfter4, Math.round(CONFIG.STOP_SIM_4_TICKS * CONFIG.STOP_TOP_MULT));
+    while (b.matchGroups.length > 0) Core.stepBoard(b, {});
+    assert.equal(b.dangerTimer, 90, '消去中もdangerTimerは増えない');
+    for (let t = 0; t < stopAfter4; t++) Core.stepBoard(b, {});
+    assert.equal(b.dangerTimer, 90, 'STOP秒数の間はdangerTimerが90のまま停滞する');
+    assert.equal(b.lost, false);
+    Core.stepBoard(b, {});
+    assert.equal(b.dangerTimer, 91, 'STOP消化後に91へ進む');
+  }
+
+  // 3. 天井タッチ中: 6個消しは4個消しより長くSTOPが伸びる
+  {
+    const b4 = Core.createBoard({ seed: 303, empty: true });
+    fillCeilingPillar(b4, 6);
+    for (let c = 0; c < 4; c++) b4.grid[11][c] = Core.createCell(1);
+    Core.stepBoard(b4, {});
+
+    const b6 = Core.createBoard({ seed: 304, empty: true });
+    fillCeilingPillar(b6, 6);
+    for (let c = 0; c < 6; c++) b6.grid[11][c] = Core.createCell(1);
+    Core.stepBoard(b6, {});
+
+    assert.ok(b6.stopTimer > b4.stopTimer, `6個消し(${b6.stopTimer})は4個消し(${b4.stopTimer})よりSTOPが長い`);
+    assert.equal(b6.stopTimer, Math.round(CONFIG.STOP_SIM_6PLUS_TICKS * CONFIG.STOP_TOP_MULT));
+  }
+
+  // 4. 2連鎖でもSTOPが伸び、さらに連続攻撃消しでSTOPが加算延長される
+  {
+    const b = Core.createBoard({ seed: 305, empty: true });
+    loadLayout(b, [
+      '..1....',
+      '00011..'
+    ]);
+    // 4個消しなどで既にSTOPが残っている状態から2連鎖を発生させて延長を検証
+    b.stopTimer = 60;
+    let extendedByChain = false;
+    for (let t = 0; t < 200; t++) {
+      Core.stepBoard(b, { disableRise: true });
+      if (b.lastEvents.some((e) => e.type === 'stopExtend')) {
+        extendedByChain = true;
+      }
+      if (t > 0 && Core.isBoardQuiet(b)) break;
+    }
+    assert.equal(extendedByChain, true, '2連鎖でSTOP延長イベントが発火する');
+    assert.ok(b.stopTimer > 60, `既存のSTOP(60)に2連鎖分のSTOPが加算延長された (現在=${b.stopTimer})`);
+  }
+
+  // 5. 通常高さでもSTOP中は自動せり上がりが一時停止する
+  {
+    const b = Core.createBoard({ seed: 306, empty: true });
+    for (let c = 0; c < 4; c++) b.grid[11][c] = Core.createCell(2);
+    Core.stepBoard(b, {});
+    assert.ok(b.stopTimer > 0, '通常高さでも4個消しでSTOPが付く');
+    while (b.matchGroups.length > 0) Core.stepBoard(b, {});
+    const beforeRise = b.riseProgress;
+    for (let t = 0; t < 30; t++) Core.stepBoard(b, {});
+    assert.equal(b.riseProgress, beforeRise, 'STOP中は自動せり上がりが停止する');
+  }
+});

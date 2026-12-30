@@ -646,6 +646,17 @@
           life: 48,
           maxLife: 48
         });
+      } else if (ev.type === 'stopExtend') {
+        var addSec = ((ev.addedTicks || 0) / CONFIG.FPS).toFixed(1);
+        fx.popups.push({
+          text: 'STOP +' + addSec + 's',
+          x: m.originX + m.cellSize * COLS * 0.5,
+          y: m.originY + m.cellSize * 1.85,
+          color: '#7CF7EF',
+          life: 40,
+          maxLife: 40,
+          scaleBoost: 0.92
+        });
       } else if (ev.type === 'damage') {
         fx.popups.push({
           text: 'DAMAGE!',
@@ -1348,6 +1359,40 @@
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(remain.toFixed(1) + 's', pillX + pillW * 0.5, pillY + pillH * 0.5);
+    }
+
+    // STOP freeze indicator (Panel-de-Pon style survival & rise-freeze timer on offensive clears)
+    if (board.stopTimer > 0 && !board.lost) {
+      var stopSec = (board.stopTimer / CONFIG.FPS).toFixed(1);
+      var stopFrac = Math.min(1, board.stopTimer / (CONFIG.STOP_MAX_TICKS || 900));
+
+      ctx.save();
+      ctx.strokeStyle = '#6FD3CE';
+      ctx.lineWidth = isCompact ? 2 : 3;
+      ctx.strokeRect(originX + shakeX - 1, originY - 1, boardW + 2, boardH + 2);
+
+      // Luminous STOP progress bar across top frame edge
+      ctx.fillStyle = '#7CF7EF';
+      ctx.fillRect(originX + shakeX, originY - borderPad, boardW * stopFrac, borderPad);
+
+      var sPillW = isCompact ? 56 : 94;
+      var sPillH = isCompact ? 15 : 22;
+      var sPillX = originX + shakeX + (boardW - sPillW) * 0.5;
+      var sPillY = originY + (board.dangerTimer > 0 ? (isCompact ? 20 : 27) : (isCompact ? 2 : 3));
+      ctx.fillStyle = 'rgba(10, 34, 44, 0.92)';
+      ctx.beginPath();
+      roundedRectPath(ctx, sPillX, sPillY, sPillW, sPillH, isCompact ? 7 : 11);
+      ctx.fill();
+      ctx.strokeStyle = '#7CF7EF';
+      ctx.lineWidth = isCompact ? 1.2 : 1.6;
+      ctx.stroke();
+
+      ctx.fillStyle = '#FFE993';
+      ctx.font = '900 ' + (isCompact ? 9 : 12) + 'px "Hiragino Sans", "Noto Sans JP", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('STOP ' + stopSec + 's', sPillX + sPillW * 0.5, sPillY + sPillH * 0.5);
+      ctx.restore();
     }
 
     ctx.restore();
