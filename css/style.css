@@ -1630,12 +1630,12 @@ button:disabled {
     display: none;
   }
 
-  /* Ultra-Large Hero Player Board: Fills ~92-95% of mobile viewport width! */
+  /* Ultra-Large Hero Player Board: Fills ~90-92% of mobile viewport width with clean tide-bar gap! */
   .board-column-player {
     grid-area: player;
     gap: 2px;
     justify-content: center;
-    --p1-max-h: clamp(290px, calc(100dvh - 178px), 680px);
+    --p1-max-h: clamp(280px, calc(100dvh - 186px), 680px);
     --p1-w: min(calc(100vw - 8px), calc(var(--p1-max-h) * 7 / 13));
   }
 
