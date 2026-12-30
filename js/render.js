@@ -419,6 +419,247 @@
     ctx.restore();
   }
 
+  // Draw a Panel-de-Pon style garbage bar / multi-row slab (1 row or thick multi-row merged block)
+  function drawGarbageBar(ctx, x, y, w, h, cellSize, opts) {
+    opts = opts || {};
+    var pad = Math.max(1.2, cellSize * 0.04);
+    var bx = x + pad;
+    var by = y + pad;
+    var bw = Math.max(4, w - pad * 2);
+    var bh = Math.max(4, h - pad * 2);
+    var rad = Math.max(3.5, cellSize * 0.14);
+    var cols = opts.cols || Math.max(1, Math.round(w / cellSize));
+    var rows = opts.rows || Math.max(1, Math.round(h / cellSize));
+    var pal = opts.palette || {
+      base: '#DF64C8',
+      light: '#FFB5F0',
+      dark: '#872478',
+      dot: '#BA3EA3',
+      mark: '#FFED75'
+    };
+
+    ctx.save();
+
+    // Crisp drop shadow beneath slab
+    ctx.fillStyle = 'rgba(4, 10, 16, 0.52)';
+    ctx.beginPath();
+    roundedRectPath(ctx, bx, by + 2.2, bw, bh, rad);
+    ctx.fill();
+
+    // Main body fill: bright character-colored slab normally, dotted silver-grey slab while thawing!
+    var bodyGrad = ctx.createLinearGradient(bx, by, bx, by + bh);
+    if (opts.thawing) {
+      bodyGrad.addColorStop(0, '#B8C4CE');
+      bodyGrad.addColorStop(0.5, '#8B98A4');
+      bodyGrad.addColorStop(1, '#63707C');
+    } else {
+      bodyGrad.addColorStop(0, pal.light);
+      bodyGrad.addColorStop(0.16, pal.base);
+      bodyGrad.addColorStop(0.84, pal.base);
+      bodyGrad.addColorStop(1, pal.dark);
+    }
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    roundedRectPath(ctx, bx, by, bw, bh, rad);
+    ctx.fill();
+
+    // Clip interior for bevel frame, pixel-crisp pattern, cracks, and symbols
+    var bevel = Math.max(2.5, Math.min(5.5, cellSize * 0.12));
+    ctx.save();
+    ctx.beginPath();
+    roundedRectPath(ctx, bx, by, bw, bh, rad);
+    ctx.clip();
+
+    // Classic Panel-de-Pon 3D raised bevel edges (top/left bright, bottom/right deep)
+    ctx.fillStyle = opts.thawing ? 'rgba(240, 248, 255, 0.58)' : 'rgba(255, 255, 255, 0.42)';
+    ctx.fillRect(bx, by, bw, bevel);
+    ctx.fillRect(bx, by, bevel, bh);
+    ctx.fillStyle = opts.thawing ? 'rgba(32, 42, 52, 0.52)' : 'rgba(20, 8, 24, 0.36)';
+    ctx.fillRect(bx, by + bh - bevel, bw, bevel);
+    ctx.fillRect(bx + bw - bevel, by, bevel, bh);
+
+    // Subtle inner hairline frame
+    ctx.strokeStyle = opts.thawing ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.22)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx + bevel + 0.5, by + bevel + 0.5, Math.max(1, bw - bevel * 2 - 1), Math.max(1, bh - bevel * 2 - 1));
+
+    if (opts.thawing) {
+      // Thawing silver-grey dotted / cracked stone texture (Panel-de-Pon style!)
+      var dotStep = Math.max(6, cellSize * 0.24);
+      for (var dy = by + bevel + 3; dy < by + bh - bevel - 2; dy += dotStep) {
+        for (var dx = bx + bevel + 3; dx < bx + bw - bevel - 2; dx += dotStep) {
+          var parity = (Math.round(dx / dotStep) + Math.round(dy / dotStep)) % 2;
+          ctx.fillStyle = parity === 0 ? 'rgba(255, 255, 255, 0.32)' : 'rgba(36, 46, 56, 0.34)';
+          ctx.fillRect(dx, dy, 2.2, 2.2);
+        }
+      }
+      // Subtle crack lines across thawing bar
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 1.2;
+      for (var ck = 1; ck < cols; ck++) {
+        var ckx = x + ck * cellSize;
+        ctx.beginPath();
+        ctx.moveTo(ckx, by + bevel);
+        ctx.lineTo(ckx - 3, by + bh * 0.45);
+        ctx.lineTo(ckx + 2, by + bh * 0.72);
+        ctx.lineTo(ckx - 1, by + bh - bevel);
+        ctx.stroke();
+      }
+    } else {
+      // Panel-de-Pon style star/flower dot motif tiled cleanly per cell across the slab!
+      var faceRow = 0; // Face sits centered on top row for multi-row slabs (just like Panel-de-Pon!)
+      var faceMidCol = (cols - 1) * 0.5;
+      for (var pr = 0; pr < rows; pr++) {
+        for (var pc = 0; pc < cols; pc++) {
+          // Skip center face area on the face row and end crescent marks on top row
+          var isFaceCell = (pr === faceRow) && Math.abs(pc - faceMidCol) <= (cols >= 4 ? 0.65 : 0.5);
+          var isMarkCell = (pr === faceRow) && cols >= 3 && (pc === 0 || pc === cols - 1);
+          if (isFaceCell || isMarkCell) continue;
+
+          var dcx = x + (pc + 0.5) * cellSize;
+          var dcy = y + (pr + 0.5) * cellSize;
+          var dr = Math.max(2.6, cellSize * 0.14);
+          // 4-point star / flower cross dot (iconic Panel-de-Pon slab texture)
+          ctx.fillStyle = pal.dot;
+          ctx.beginPath();
+          ctx.moveTo(dcx, dcy - dr * 1.15);
+          ctx.lineTo(dcx + dr * 0.38, dcy - dr * 0.38);
+          ctx.lineTo(dcx + dr * 1.15, dcy);
+          ctx.lineTo(dcx + dr * 0.38, dcy + dr * 0.38);
+          ctx.lineTo(dcx, dcy + dr * 1.15);
+          ctx.lineTo(dcx - dr * 0.38, dcy + dr * 0.38);
+          ctx.lineTo(dcx - dr * 1.15, dcy);
+          ctx.lineTo(dcx - dr * 0.38, dcy - dr * 0.38);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
+          ctx.beginPath();
+          ctx.arc(dcx, dcy, dr * 0.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Subtle column alignment notches along bottom edge only (keeps slab unified while helping aim!)
+      if (cols > 1) {
+        ctx.strokeStyle = 'rgba(18, 10, 22, 0.20)';
+        ctx.lineWidth = 1;
+        for (var sc = 1; sc < cols; sc++) {
+          var seamX = x + sc * cellSize;
+          ctx.beginPath();
+          ctx.moveTo(seamX, by + bh - bevel - 4);
+          ctx.lineTo(seamX, by + bh - bevel);
+          ctx.stroke();
+        }
+      }
+
+      // End crescent / sea-moon emblems on both ends of the top row (iconic Panel-de-Pon detail!)
+      if (cols >= 3 && (!opts.isCompact || bw >= cellSize * 2.5)) {
+        var mkY = y + cellSize * 0.5;
+        var mkR = Math.max(3.2, cellSize * 0.17);
+        var ends = [
+          { mx: x + cellSize * 0.52, flip: 1 },
+          { mx: x + (cols - 0.52) * cellSize, flip: -1 }
+        ];
+        for (var ei = 0; ei < ends.length; ei++) {
+          var em = ends[ei];
+          ctx.save();
+          ctx.translate(em.mx, mkY);
+          ctx.scale(em.flip, 1);
+          // Crescent moon glow & shape
+          ctx.fillStyle = 'rgba(30, 14, 24, 0.28)';
+          ctx.beginPath();
+          ctx.arc(0, 1.2, mkR, 0.25 * Math.PI, 1.75 * Math.PI, false);
+          ctx.quadraticCurveTo(-mkR * 0.25, 1.2, mkR * 0.7, mkR * 0.7 + 1.2);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = pal.mark || '#FFED75';
+          ctx.beginPath();
+          ctx.arc(0, 0, mkR, 0.25 * Math.PI, 1.75 * Math.PI, false);
+          ctx.quadraticCurveTo(-mkR * 0.25, 0, mkR * 0.7, mkR * 0.7);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // Cute Panel-de-Pon smiling / surprised face centered on the slab!
+      if (!opts.isCompact || bw >= cellSize * 2) {
+        var fcx = bx + bw * 0.5;
+        var fcy = y + cellSize * 0.5;
+        var eyeGap = Math.max(5.5, cellSize * 0.24);
+        var eyeR = Math.max(2.1, cellSize * 0.085);
+
+        // Rosy cheeks
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+        ctx.beginPath();
+        ctx.ellipse(fcx - eyeGap * 1.45, fcy + eyeR * 0.9, eyeR * 1.15, eyeR * 0.65, 0, 0, Math.PI * 2);
+        ctx.ellipse(fcx + eyeGap * 1.45, fcy + eyeR * 0.9, eyeR * 1.15, eyeR * 0.65, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp dark eyes with bright white specular catchlight
+        ctx.fillStyle = '#1E1626';
+        ctx.beginPath();
+        ctx.ellipse(fcx - eyeGap, fcy - eyeR * 0.15, eyeR * 0.95, eyeR * 1.15, 0, 0, Math.PI * 2);
+        ctx.ellipse(fcx + eyeGap, fcy - eyeR * 0.15, eyeR * 0.95, eyeR * 1.15, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(fcx - eyeGap - eyeR * 0.28, fcy - eyeR * 0.52, eyeR * 0.42, 0, Math.PI * 2);
+        ctx.arc(fcx + eyeGap - eyeR * 0.28, fcy - eyeR * 0.52, eyeR * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Cute mouth: surprised 'o' while falling, happy grin once landed!
+        if (opts.falling) {
+          ctx.fillStyle = '#1E1626';
+          ctx.beginPath();
+          ctx.ellipse(fcx, fcy + eyeR * 1.35, eyeR * 0.72, eyeR * 0.9, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#FF8FA8';
+          ctx.beginPath();
+          ctx.arc(fcx, fcy + eyeR * 1.65, eyeR * 0.35, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = '#1E1626';
+          ctx.lineWidth = Math.max(1.5, cellSize * 0.052);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.arc(fcx, fcy + eyeR * 0.65, eyeR * 1.05, 0.18 * Math.PI, 0.82 * Math.PI);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Left glowing crack edge while peeling open from left to right
+    if (opts.peelingEdge) {
+      var edgeGrad = ctx.createLinearGradient(bx, by, bx + cellSize * 0.45, by);
+      edgeGrad.addColorStop(0, 'rgba(255, 255, 240, 0.95)');
+      edgeGrad.addColorStop(0.5, 'rgba(124, 247, 239, 0.58)');
+      edgeGrad.addColorStop(1, 'rgba(124, 247, 239, 0)');
+      ctx.fillStyle = edgeGrad;
+      ctx.fillRect(bx, by, cellSize * 0.45, bh);
+    }
+
+    // Flash overlay during thaw anticipation
+    if (opts.thawing && opts.flashAlpha > 0) {
+      ctx.fillStyle = 'rgba(255, 255, 255, ' + opts.flashAlpha.toFixed(2) + ')';
+      ctx.fillRect(bx, by, bw, bh);
+    }
+
+    ctx.restore();
+
+    // Crisp outer dark border so the slab pops brightly off the dark sea board
+    ctx.strokeStyle = opts.thawing ? '#E8F7FF' : '#121822';
+    ctx.lineWidth = Math.max(1.5, cellSize * 0.05);
+    ctx.beginPath();
+    roundedRectPath(ctx, bx, by, bw, bh, rad);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
   // Called from main.js on every logic tick so zero pop/shatter events are skipped
   function ingestBoardEvents(canvas, board) {
     if (!canvas || !board) return;
@@ -659,6 +900,74 @@
           maxLife: 40,
           scaleBoost: 0.92
         });
+      } else if (ev.type === 'garbageLand') {
+        var glStart = ev.cStart !== undefined ? ev.cStart : 0;
+        var glEnd = ev.cEnd !== undefined ? ev.cEnd : glStart;
+        for (var gc = glStart; gc <= glEnd; gc++) {
+          fx.landingBounce[ev.r + ',' + gc] = 10;
+        }
+        if (!reduced) {
+          fx.microShake = Math.max(fx.microShake, (ev.width || 4) >= 6 ? 3.2 : 2.0);
+          if (fx.particles.length < 220) {
+            var glY = m.originY + (ev.r + 0.96) * m.cellSize - (m.risePx || 0);
+            for (var gp = glStart; gp <= glEnd; gp += Math.max(1, Math.floor((glEnd - glStart + 1) / 4))) {
+              var glX = m.originX + (gp + 0.5) * m.cellSize;
+              for (var gd = -1; gd <= 1; gd += 2) {
+                fx.particles.push({
+                  kind: 'sparkle',
+                  x: glX + gd * m.cellSize * 0.25,
+                  y: glY,
+                  vx: gd * (0.9 * (m.cellSize / 38)),
+                  vy: -0.65 * (m.cellSize / 38),
+                  drag: 0.90,
+                  gravity: 0.05,
+                  size: Math.max(2.0, m.cellSize * 0.085),
+                  color: '#A7F5DF',
+                  age: 0,
+                  duration: 14,
+                  phase: gp + gd
+                });
+              }
+            }
+          }
+        }
+      } else if (ev.type === 'garbageThawPop') {
+        var tx = m.originX + (ev.c + 0.5) * m.cellSize;
+        var ty = m.originY + (ev.r + 0.5) * m.cellSize - (m.risePx || 0);
+        fx.rings.push({
+          x: tx,
+          y: ty,
+          startR: m.cellSize * 0.18,
+          endR: m.cellSize * 1.05,
+          color: '#7CF7EF',
+          glowColor: '#D8FFF9',
+          age: 0,
+          duration: reduced ? 10 : 16,
+          showStar: !reduced
+        });
+        if (!reduced && fx.particles.length < 230) {
+          for (var tk = 0; tk < 9; tk++) {
+            var ta = (tk / 9) * Math.PI * 2 + (ev.index || 0) * 0.4;
+            var tspd = (1.9 + (tk % 3) * 0.7) * (m.cellSize / 38);
+            fx.particles.push({
+              kind: 'shard',
+              x: tx,
+              y: ty,
+              vx: Math.cos(ta) * tspd,
+              vy: Math.sin(ta) * tspd - 0.9,
+              drag: 0.91,
+              gravity: 0.11,
+              size: Math.max(2.5, m.cellSize * 0.135),
+              aspect: 0.42,
+              color: tk % 3 === 0 ? '#7CF7EF' : (tk % 3 === 1 ? '#58C479' : '#235B4D'),
+              rim: '#D8FFF9',
+              age: 0,
+              duration: 19 + (tk % 4) * 3,
+              rot: ta,
+              vrot: (tk % 2 === 0 ? 0.2 : -0.2)
+            });
+          }
+        }
       } else if (ev.type === 'damage') {
         fx.popups.push({
           text: 'DAMAGE!',
@@ -974,12 +1283,20 @@
       for (var c = 0; c < COLS; c++) {
         var cell = board.grid[r][c];
         if (!cell || cell.popped) continue;
+        // Unopened 1-row garbage bar cells are drawn as one unified slab in the pass right below
+        if (cell.garbageId > 0 && !cell.thawOpened) continue;
 
         var px = originX + shakeX + c * cellSize;
         var py = originY + shakeY + r * cellSize - risePx;
         var scaleX = 1;
         var scaleY = 1;
         var ambientSheen;
+
+        if (cell.garbageId > 0 && cell.thawOpened) {
+          // Freshly revealed stone peeking out as the garbage bar peels open!
+          scaleX *= reduced ? 1.0 : 1.06;
+          scaleY *= reduced ? 1.0 : 1.06;
+        }
 
         if (!reduced && !isCompact && cell.state === 'idle' && !cell.seaweed && glintPhase <= 1) {
           var cellIdx = r * COLS + c;
@@ -1103,9 +1420,9 @@
           ctx.translate(scx, scy);
           ctx.scale(scaleX, scaleY);
           drawGlassPiece(ctx, -cellSize * 0.5, -cellSize * 0.5, cellSize, cell.type, {
-            seaweed: cell.seaweed,
-            flashing: flashing,
-            flashAlpha: flashAlpha,
+            seaweed: cell.garbageId > 0 ? false : cell.seaweed,
+            flashing: flashing || (cell.garbageId > 0 && cell.thawOpened),
+            flashAlpha: (cell.garbageId > 0 && cell.thawOpened) ? 0.32 : flashAlpha,
             sheenProgress: sheenProgress,
             ambientSheen: ambientSheen,
             popped: false
@@ -1113,14 +1430,170 @@
           ctx.restore();
         } else {
           drawGlassPiece(ctx, px, py, cellSize, cell.type, {
-            seaweed: cell.seaweed,
-            flashing: flashing,
-            flashAlpha: flashAlpha,
+            seaweed: cell.garbageId > 0 ? false : cell.seaweed,
+            flashing: flashing || (cell.garbageId > 0 && cell.thawOpened),
+            flashAlpha: (cell.garbageId > 0 && cell.thawOpened) ? 0.32 : flashAlpha,
             sheenProgress: sheenProgress,
             ambientSheen: ambientSheen,
             popped: false
           });
         }
+      }
+    }
+
+    // Unified Panel-de-Pon garbage bar & stacked multi-row slab rendering pass
+    var garbageChar = (options.garbageCharId && CONFIG.getCharacter)
+      ? CONFIG.getCharacter(options.garbageCharId)
+      : null;
+    var garbagePal = (garbageChar && garbageChar.garbagePalette) || null;
+
+    // 1. Collect per-row horizontal spans first
+    var rowSpans = [];
+    for (var br = 0; br < ROWS; br++) {
+      var bc = 0;
+      while (bc < COLS) {
+        var bCell = board.grid[br][bc];
+        if (!bCell || bCell.popped || !(bCell.garbageId > 0) || bCell.thawOpened) {
+          bc++;
+          continue;
+        }
+        var bGid = bCell.garbageId;
+        var cStart = bc;
+        var peelingEdge = bc > 0 && board.grid[br][bc - 1] &&
+          board.grid[br][bc - 1].garbageId === bGid && board.grid[br][bc - 1].thawOpened;
+        while (bc < COLS && board.grid[br][bc] && !board.grid[br][bc].popped &&
+               board.grid[br][bc].garbageId === bGid && !board.grid[br][bc].thawOpened) {
+          bc++;
+        }
+        rowSpans.push({
+          rStart: br,
+          rEnd: br,
+          cStart: cStart,
+          cEnd: bc - 1,
+          state: bCell.state,
+          timer: bCell.timer || 0,
+          peelingEdge: peelingEdge,
+          merged: false
+        });
+      }
+    }
+
+    // 2. Visually merge vertically adjacent full-width (or matching-width) non-thawing bars into
+    //    thick Panel-de-Pon style multi-row slabs! Thawing bottom rows stay separate grey bands.
+    var slabs = [];
+    for (var si = 0; si < rowSpans.length; si++) {
+      var sp = rowSpans[si];
+      if (sp.merged) continue;
+      if (sp.state !== 'thawing' && (sp.cEnd - sp.cStart + 1) >= COLS) {
+        for (var sj = si + 1; sj < rowSpans.length; sj++) {
+          var nextSp = rowSpans[sj];
+          if (nextSp.merged) continue;
+          if (nextSp.rStart === sp.rEnd + 1 &&
+              nextSp.cStart === sp.cStart &&
+              nextSp.cEnd === sp.cEnd &&
+              nextSp.state === sp.state) {
+            sp.rEnd = nextSp.rEnd;
+            nextSp.merged = true;
+          }
+        }
+      }
+      slabs.push(sp);
+    }
+
+    // 3. Draw each unified bar / multi-row slab
+    for (var sbI = 0; sbI < slabs.length; sbI++) {
+      var slab = slabs[sbI];
+      var spanCols = slab.cEnd - slab.cStart + 1;
+      var spanRows = slab.rEnd - slab.rStart + 1;
+      var bx = originX + shakeX + slab.cStart * cellSize;
+      var by = originY + shakeY + slab.rStart * cellSize - risePx;
+      var bw = spanCols * cellSize;
+      var bh = spanRows * cellSize;
+      var bScaleX = 1;
+      var bScaleY = 1;
+      var isThawingBar = slab.state === 'thawing';
+      var bFlashAlpha = 0;
+
+      if (!reduced && slab.state === 'falling') {
+        bScaleX *= 0.97;
+        bScaleY *= 1.04;
+      }
+
+      var bLandRem = fx.landingBounce[slab.rEnd + ',' + slab.cStart];
+      if (!reduced && bLandRem && slab.state === 'idle') {
+        var blp = 1 - (bLandRem / 10);
+        var bDamp = Math.sin(blp * Math.PI) * (1 - blp);
+        bScaleX *= 1 + bDamp * 0.05;
+        bScaleY *= 1 - bDamp * (0.12 / spanRows);
+        by += bDamp * cellSize * 0.07;
+      }
+
+      // Keep entire rigid bar / multi-row slab bouncing together in ceiling-near panic animation
+      if (!reduced && slab.state === 'idle' && fx.panicMix > 0.01) {
+        var midC = (slab.cStart + slab.cEnd) * 0.5;
+        var barHot = false;
+        var barMaxColP = 0;
+        for (var pcCheck = slab.cStart; pcCheck <= slab.cEnd; pcCheck++) {
+          if (colPanic[pcCheck] > barMaxColP) barMaxColP = colPanic[pcCheck];
+          if (colPanic[pcCheck] > 0.25) barHot = true;
+        }
+        var bUrg = Math.max(fx.panicMix * 0.68, barMaxColP * fx.panicMix);
+        if (isStopCalmed) bUrg *= 0.42;
+
+        var bRawPhase = fx.panicPhase - midC * 0.11 - (ROWS - 1 - slab.rEnd) * 0.026;
+        var bCyc = bRawPhase - Math.floor(bRawPhase);
+        var bpSq = 0;
+        var bpHop = 0;
+        if (bCyc < 0.34) {
+          var bu = Math.sin((bCyc / 0.34) * Math.PI);
+          bpSq = bu;
+          bpHop = -0.18 * bu;
+        } else {
+          var bv = Math.sin(((bCyc - 0.34) / 0.66) * Math.PI);
+          bpSq = -0.68 * bv;
+          bpHop = bv;
+        }
+        var bAmp = bUrg * (barHot ? 1.0 : 0.74);
+        var bSqAmt = bpSq * bAmp * (0.085 / Math.sqrt(spanRows));
+        bScaleX *= 1 + bSqAmt * 0.4;
+        bScaleY *= 1 - bSqAmt * 1.02;
+        var bTopCap = (slab.rStart === 0) ? 0.22 : (slab.rStart === 1 ? Math.max(0.38, 1 - riseFrac * 0.62) : 1.0);
+        by -= bpHop * bAmp * cellSize * 0.13 * bTopCap;
+        by += (1 - (1 - bSqAmt * 1.02)) * bh * 0.42;
+        if (!isStopCalmed && (barHot || board.dangerTimer > 0)) {
+          bx += Math.sin(fx.panicPhase * Math.PI * 6 + midC * 2.1 + slab.rEnd * 1.3) * cellSize * 0.032 * bUrg;
+        }
+      }
+
+      if (isThawingBar) {
+        var thFlashTicks = CONFIG.GARBAGE_THAW_FLASH_TICKS || 14;
+        bFlashAlpha = 0.22 + 0.36 * Math.abs(Math.sin((slab.timer / thFlashTicks) * Math.PI * 3));
+        if (!reduced) {
+          bx += Math.sin((board.elapsedTicks || 0) * 2.4) * 1.1;
+        }
+      }
+
+      var drawOpts = {
+        cols: spanCols,
+        rows: spanRows,
+        palette: garbagePal,
+        thawing: isThawingBar,
+        flashAlpha: bFlashAlpha,
+        peelingEdge: slab.peelingEdge,
+        falling: slab.state === 'falling',
+        isCompact: isCompact
+      };
+
+      if (bScaleX !== 1 || bScaleY !== 1) {
+        var bcx = bx + bw * 0.5;
+        var bcy = by + bh * 0.5;
+        ctx.save();
+        ctx.translate(bcx, bcy);
+        ctx.scale(bScaleX, bScaleY);
+        drawGarbageBar(ctx, -bw * 0.5, -bh * 0.5, bw, bh, cellSize, drawOpts);
+        ctx.restore();
+      } else {
+        drawGarbageBar(ctx, bx, by, bw, bh, cellSize, drawOpts);
       }
     }
 

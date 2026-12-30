@@ -541,38 +541,141 @@ test('新機能: 押上げスピード(遅・中・早)・着地イベント・�
     assert.ok(st.introLines.length >= 2 && st.winLines.length >= 2, `ステージ${st.stage}に会話がある`);
   }
 
-  // 5. お邪魔ブロックが上から落ちてきても、元のブロックの位置・種類・並び・海藻状態が一切変わらない
-  const bAtk = Core.createBoard({ seed: 202, empty: true });
-  loadLayout(bAtk, [
-    '0123401',
-    '2340123',
-    '4012340'
-  ]);
-  const beforeOrig = [];
-  for (let r = CONFIG.ROWS - 3; r < CONFIG.ROWS; r++) {
-    for (let c = 0; c < CONFIG.COLS; c++) {
-      beforeOrig.push({ r, c, type: bAtk.grid[r][c].type, seaweed: bAtk.grid[r][c].seaweed });
+  // 5. お邪魔バー（パネルでポン式1行バー）が上から落ちてきても、元のブロックの位置・種類・並び・海藻状態が一切変わらない
+  {
+    const bAtk = Core.createBoard({ seed: 202, empty: true });
+    loadLayout(bAtk, [
+      '0123401',
+      '2340123',
+      '4012340'
+    ]);
+    const beforeOrig = [];
+    for (let r = CONFIG.ROWS - 3; r < CONFIG.ROWS; r++) {
+      for (let c = 0; c < CONFIG.COLS; c++) {
+        beforeOrig.push({ r, c, type: bAtk.grid[r][c].type, seaweed: bAtk.grid[r][c].seaweed });
+      }
     }
-  }
-  const atkRes = Core.applyAttackToBoard(bAtk, 4); // 8個のお邪魔ブロックが上から落下
-  assert.equal(atkRes.seaweedAdded, 8, '攻撃値4で8個のお邪魔ブロックが生成される');
-  runUntilQuiet(bAtk, 120);
+    // 攻撃値4（3連鎖相当）→ 全幅7マスの1行お邪魔バー×2本が上から落下！
+    const atkRes = Core.applyAttackToBoard(bAtk, 4);
+    assert.deepEqual(atkRes.barWidths, [7, 7], '攻撃値4で全幅7の1行バーが2本生成される');
+    runUntilQuiet(bAtk, 200);
 
-  // 元の下3段の全21マスが位置・種類・海藻なしのまま完全不変であること
-  for (const orig of beforeOrig) {
-    const cell = bAtk.grid[orig.r][orig.c];
-    assert.ok(cell !== null, `元のブロック (${orig.r},${orig.c}) が消えていない`);
-    assert.equal(cell.type, orig.type, `元のブロック (${orig.r},${orig.c}) の種類が変わっていない`);
-    assert.equal(cell.seaweed, false, `元のブロック (${orig.r},${orig.c}) がお邪魔に上書きされていない`);
-  }
-  // その上に8個のお邪魔ブロック（seaweed=true）が着地していること
-  let garbageCount = 0;
-  for (let r = 0; r < CONFIG.ROWS - 3; r++) {
+    // 元の下3段の全21マスが位置・種類・海藻なしのまま完全不変であること
+    for (const orig of beforeOrig) {
+      const cell = bAtk.grid[orig.r][orig.c];
+      assert.ok(cell !== null, `元のブロック (${orig.r},${orig.c}) が消えていない`);
+      assert.equal(cell.type, orig.type, `元のブロック (${orig.r},${orig.c}) の種類が変わっていない`);
+      assert.equal(cell.seaweed, false, `元のブロック (${orig.r},${orig.c}) がお邪魔に上書きされていない`);
+      assert.equal(cell.garbageId, 0, `元のブロック (${orig.r},${orig.c}) にgarbageIdが付いていない`);
+    }
+    // その上に2本の独立した全幅1行バー（row 8 と row 7）が水平に着地していること
+    const rowLower = CONFIG.ROWS - 4;
+    const rowUpper = CONFIG.ROWS - 5;
+    const lowerGid = bAtk.grid[rowLower][0].garbageId;
+    const upperGid = bAtk.grid[rowUpper][0].garbageId;
+    assert.ok(lowerGid > 0 && upperGid > 0 && lowerGid !== upperGid, '2本の独立した1行お邪魔バーが積まれている');
     for (let c = 0; c < CONFIG.COLS; c++) {
-      if (bAtk.grid[r][c] && bAtk.grid[r][c].seaweed) garbageCount++;
+      assert.equal(bAtk.grid[rowLower][c].garbageId, lowerGid, `下段バー 列${c}が同一garbageIdで連結`);
+      assert.equal(bAtk.grid[rowUpper][c].garbageId, upperGid, `上段バー 列${c}が同一garbageIdで連結`);
     }
   }
-  assert.equal(garbageCount, 8, '8個のお邪魔ブロックが元のブロックの上にそのまま着地している');
+});
+
+// =====================================================================
+// 新機能検証: パネルでポン式1行お邪魔バー（剛体着地・全幅解凍・2段分離・オンライン同期）
+// =====================================================================
+test('新機能: パネルでポン式1行お邪魔バーが剛体で着地し、隣を消すと1行まるごと解凍されて連鎖フラグも付く', () => {
+  // 1. 攻撃値とバー幅・本数の対応
+  assert.deepEqual(Core.calcGarbageBarsForAttack(1), [4], '攻撃1(4個消し)は幅4の1行バー');
+  assert.deepEqual(Core.calcGarbageBarsForAttack(2), [7], '攻撃2(5個消し/2連鎖)は全幅7の1行バー×1');
+  assert.deepEqual(Core.calcGarbageBarsForAttack(3), [7, 4], '攻撃3(6個消し)は全幅7+幅4');
+  assert.deepEqual(Core.calcGarbageBarsForAttack(4), [7, 7], '攻撃4(3連鎖)は全幅7の1行バー×2');
+
+  // 2. 凹凸盤面の上にお邪魔バーが水平剛体のまま着地し、千切れない
+  {
+    const b = Core.createBoard({ seed: 401, empty: true });
+    // col 3 に高さ3の柱、他は空
+    b.grid[11][3] = Core.createCell(0);
+    b.grid[10][3] = Core.createCell(1);
+    b.grid[9][3] = Core.createCell(2);
+    Core.applyAttackToBoard(b, 2); // 全幅7の1行バー
+    runUntilQuiet(b, 120);
+
+    // バー全体が row 8（柱の真上）に水平な1行のままピタッと止まっていること！
+    const gid = b.grid[8][0] ? b.grid[8][0].garbageId : 0;
+    assert.ok(gid > 0, 'お邪魔バーが柱の真上 row 8 に着地');
+    for (let c = 0; c < CONFIG.COLS; c++) {
+      assert.ok(b.grid[8][c] && b.grid[8][c].garbageId === gid, `列${c}が千切れず row 8 に水平着地`);
+    }
+    assert.equal(b.grid[9][0], null, '柱以外の列の下は空洞のまま（千切れて落ちていない）');
+    assert.equal(Core.canSwapAt(b, 0, 8), false, 'お邪魔バーはカーソル入替できない');
+  }
+
+  // 3. 2本の1行バーが重なっているとき、下側で3個消しすると下の1行バーまるごと解凍され、上のバーは残って落下する
+  {
+    const b = Core.createBoard({ seed: 402, empty: true });
+    // 最下段 row 11 に横3個消し（cols 0,1,2）＋残り安全色
+    loadLayout(b, ['0001234']);
+    // まだマッチさせずに先にバー2本を row 10, row 9 に直接積んだ状態を作る
+    const gidLower = b.nextGarbageId++;
+    const gidUpper = b.nextGarbageId++;
+    for (let c = 0; c < CONFIG.COLS; c++) {
+      b.grid[10][c] = Core.createCell((c % 2 === 0) ? 1 : 2, { seaweed: true, garbageId: gidLower });
+      b.grid[9][c] = Core.createCell((c % 2 === 0) ? 3 : 4, { seaweed: true, garbageId: gidUpper });
+    }
+
+    let thawStarted = false;
+    let thawPopCount = 0;
+    let thawCompleted = false;
+    for (let t = 0; t < 200; t++) {
+      Core.stepBoard(b, { disableRise: true });
+      for (const ev of b.lastEvents) {
+        if (ev.type === 'garbageThawStart' && ev.garbageId === gidLower) thawStarted = true;
+        if (ev.type === 'garbageThawPop') thawPopCount++;
+        if (ev.type === 'garbageThawComplete' && ev.garbageId === gidLower) thawCompleted = true;
+      }
+      if (t > 10 && Core.isBoardQuiet(b)) break;
+    }
+
+    assert.equal(thawStarted, true, '隣接消去で下の1行バーが解凍開始した');
+    assert.equal(thawPopCount, 7, '幅7のバーが左から右へ7マスすべてパカッと開いた');
+    assert.equal(thawCompleted, true, '下の1行バーの解凍が完了した');
+
+    // 下のバー(gidLower)は通常ブロック化（garbageId=0, seaweed=false）し、上のバー(gidUpper)は1本のバーのまま残っている
+    let remainingUpperCells = 0;
+    let remainingLowerCells = 0;
+    for (let r = 0; r < CONFIG.ROWS; r++) {
+      for (let c = 0; c < CONFIG.COLS; c++) {
+        const cell = b.grid[r][c];
+        if (!cell) continue;
+        if (cell.garbageId === gidUpper) remainingUpperCells++;
+        if (cell.garbageId === gidLower) remainingLowerCells++;
+      }
+    }
+    assert.equal(remainingLowerCells, 0, '下のバーはすべて通常ストーンに解凍された');
+    assert.equal(remainingUpperCells, 7, '上のバーは7マス連結のまま残っている');
+  }
+
+  // 4. オンライン同期スナップショットで garbageId と thawing 状態が往復復元される
+  {
+    const src = Core.createBoard({ seed: 403, empty: true });
+    for (let c = 0; c < 4; c++) {
+      src.grid[5][c] = Core.createCell(c, {
+        seaweed: true,
+        garbageId: 7,
+        state: 'thawing',
+        thawOpened: c < 2
+      });
+    }
+    const snap = Core.exportSyncSnapshot(src);
+    const dst = Core.createBoard({ seed: 999, empty: true });
+    Core.applySyncSnapshot(dst, snap);
+    for (let c = 0; c < 4; c++) {
+      assert.equal(dst.grid[5][c].garbageId, 7, `列${c}のgarbageIdが同期復元される`);
+      assert.equal(dst.grid[5][c].state, 'thawing', `列${c}のthawing状態が同期復元される`);
+      assert.equal(dst.grid[5][c].thawOpened, c < 2, `列${c}の解凍開き状態が同期復元される`);
+    }
+  }
 });
 
 // =====================================================================

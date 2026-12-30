@@ -1211,6 +1211,36 @@
       playTone(620, 980, 0.09, 'triangle', 0.20, 0.01, { reverb: 0.3 });
     }
 
+    // Heavy slab thud when a Panel-de-Pon style garbage bar lands on the stack
+    function playGarbageLand(width) {
+      if (!canPlaySe()) return;
+      var heavy = (width || 4) >= 6;
+      playTone(heavy ? 128 : 158, heavy ? 52 : 68, heavy ? 0.18 : 0.13, 'triangle', heavy ? 0.30 : 0.22, 0, {
+        reverb: 0.22
+      });
+      playNoiseBurst(heavy ? 0.11 : 0.075, 420, 140, heavy ? 0.22 : 0.15, 0, {
+        filterType: 'lowpass',
+        q: 0.9
+      });
+    }
+
+    // Crisp cascading shell-cracking sound as a garbage bar thaws cell-by-cell
+    function playGarbageThawPop(index) {
+      if (!canPlaySe()) return;
+      var step = Math.min(8, index || 0);
+      var freq = midiToFreq(66 + step * 2);
+      var pan = Math.max(-0.55, Math.min(0.55, (step - 3) * 0.16));
+      playNoiseBurst(0.035, 2200 + step * 220, 4600, 0.12, 0, { filterType: 'bandpass', q: 1.8 });
+      playTone(freq, freq * 1.18, 0.095, 'triangle', 0.19, 0.004, {
+        pan: pan,
+        reverb: 0.36
+      });
+      playTone(freq * 2, freq * 2.04, 0.065, 'sine', 0.10, 0.008, {
+        pan: -pan * 0.6,
+        reverb: 0.42
+      });
+    }
+
     function playTideFlip() {
       var notes = [60, 64, 67, 72, 76, 79, 84];
       for (var i = 0; i < notes.length; i++) {
@@ -1313,6 +1343,8 @@
       playMatchLock: playMatchLock,
       playPop: playPop,
       playSeaweedUnwrap: playSeaweedUnwrap,
+      playGarbageLand: playGarbageLand,
+      playGarbageThawPop: playGarbageThawPop,
       playTideFlip: playTideFlip,
       playDamage: playDamage,
       playSwell: playSwell,

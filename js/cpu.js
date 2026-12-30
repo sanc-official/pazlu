@@ -21,10 +21,12 @@
 
   // Compact board snapshot built ONLY from visible 7x12 grid (no nextRow, no rng!)
   // types[i]: -1 empty, 0..5 glass type
-  // flags[i]: bit 0 = seaweed, bit 1 = locked (matching/clearing/falling/hover/swapping), bit 2 = chainFlag
+  // flags[i]: bit 0 = seaweed/garbage, bit 1 = locked (matching/clearing/falling/hover/swapping/thawing), bit 2 = chainFlag
+  // gids[i]: 0 = normal/single seaweed, >0 = rigid 1-row garbage bar ID
   function extractVisibleState(board) {
     var types = new Int8Array(SIZE);
     var flags = new Uint8Array(SIZE);
+    var gids = new Uint16Array(SIZE);
     for (var r = 0; r < ROWS; r++) {
       var row = board.grid[r];
       var base = r * COLS;
@@ -35,65 +37,132 @@
         } else {
           types[base + c] = cell.type;
           var f = 0;
-          if (cell.seaweed) f |= 1;
+          if (cell.seaweed || cell.garbageId > 0) f |= 1;
           if (cell.state !== 'idle') f |= 2;
           if (cell.chainFlag) f |= 4;
           flags[base + c] = f;
+          gids[base + c] = cell.garbageId || 0;
         }
       }
     }
     return {
       types: types,
       flags: flags,
+      gids: gids,
       gravity: board.gravity,
       chainCount: board.chainCount
     };
   }
 
-  // Settle gravity on compact grid (exact same column-order preservation as Core)
-  function settleCompact(types, flags, gravity, markMovedAsChain) {
+  // Settle gravity on compact grid (exact same column-order preservation as Core, keeping rigid garbage bars intact)
+  function settleCompact(types, flags, gravity, markMovedAsChain, gids) {
     var movedAny = false;
-    for (var c = 0; c < COLS; c++) {
-      if (gravity === 1) {
-        // Drop down toward ROWS - 1; locked cells (matching/clearing) stay pinned in place
-        var writeR = ROWS - 1;
-        for (var r = ROWS - 1; r >= 0; r--) {
-          var idx = r * COLS + c;
-          if (types[idx] === -1) continue;
-          if (flags[idx] & 2) {
-            // Locked cell acts as a barrier
-            writeR = r - 1;
-            continue;
+    var hasBars = false;
+    if (gids) {
+      for (var gi = 0; gi < SIZE; gi++) {
+        if (gids[gi] > 0) { hasBars = true; break; }
+      }
+    }
+
+    if (!hasBars) {
+      for (var c = 0; c < COLS; c++) {
+        if (gravity === 1) {
+          var writeR = ROWS - 1;
+          for (var r = ROWS - 1; r >= 0; r--) {
+            var idx = r * COLS + c;
+            if (types[idx] === -1) continue;
+            if (flags[idx] & 2) {
+              writeR = r - 1;
+              continue;
+            }
+            if (r !== writeR) {
+              var dst = writeR * COLS + c;
+              types[dst] = types[idx];
+              flags[dst] = flags[idx] | (markMovedAsChain ? 4 : 0);
+              types[idx] = -1;
+              flags[idx] = 0;
+              movedAny = true;
+            }
+            writeR--;
           }
-          if (r !== writeR) {
-            var dst = writeR * COLS + c;
-            types[dst] = types[idx];
-            flags[dst] = flags[idx] | (markMovedAsChain ? 4 : 0);
-            types[idx] = -1;
-            flags[idx] = 0;
-            movedAny = true;
+        } else {
+          var writeUp = 0;
+          for (var ru = 0; ru < ROWS; ru++) {
+            var idxU = ru * COLS + c;
+            if (types[idxU] === -1) continue;
+            if (flags[idxU] & 2) {
+              writeUp = ru + 1;
+              continue;
+            }
+            if (ru !== writeUp) {
+              var dstU = writeUp * COLS + c;
+              types[dstU] = types[idxU];
+              flags[dstU] = flags[idxU] | (markMovedAsChain ? 4 : 0);
+              types[idxU] = -1;
+              flags[idxU] = 0;
+              movedAny = true;
+            }
+            writeUp++;
           }
-          writeR--;
         }
-      } else {
-        // Float up toward 0
-        var writeUp = 0;
-        for (var ru = 0; ru < ROWS; ru++) {
-          var idxU = ru * COLS + c;
-          if (types[idxU] === -1) continue;
-          if (flags[idxU] & 2) {
-            writeUp = ru + 1;
-            continue;
-          }
-          if (ru !== writeUp) {
-            var dstU = writeUp * COLS + c;
-            types[dstU] = types[idxU];
-            flags[dstU] = flags[idxU] | (markMovedAsChain ? 4 : 0);
-            types[idxU] = -1;
-            flags[idxU] = 0;
+      }
+      return movedAny;
+    }
+
+    // Row-by-row rigid settling when 1-row garbage bars are present
+    var rStart = gravity === 1 ? ROWS - 1 : 0;
+    var rEnd = gravity === 1 ? -1 : ROWS;
+    var rStep = gravity === 1 ? -1 : 1;
+    var changed = true;
+    var passes = 0;
+    while (changed && passes < ROWS) {
+      changed = false;
+      passes++;
+      for (var rr = rStart; rr !== rEnd; rr += rStep) {
+        var nextR = rr + gravity;
+        if (nextR < 0 || nextR >= ROWS) continue;
+        var rowBase = rr * COLS;
+        var nextBase = nextR * COLS;
+        var seenBar = 0;
+        for (var cc = 0; cc < COLS; cc++) {
+          var id0 = rowBase + cc;
+          if (types[id0] === -1 || (flags[id0] & 2)) continue;
+          var bg = gids[id0];
+          if (bg > 0) {
+            if (bg === seenBar) continue;
+            seenBar = bg;
+            var canDrop = true;
+            for (var bc = cc; bc < COLS; bc++) {
+              if (gids[rowBase + bc] === bg) {
+                if (types[nextBase + bc] !== -1) {
+                  canDrop = false;
+                  break;
+                }
+              }
+            }
+            if (canDrop) {
+              for (var bc2 = cc; bc2 < COLS; bc2++) {
+                if (gids[rowBase + bc2] === bg) {
+                  types[nextBase + bc2] = types[rowBase + bc2];
+                  flags[nextBase + bc2] = flags[rowBase + bc2];
+                  gids[nextBase + bc2] = bg;
+                  types[rowBase + bc2] = -1;
+                  flags[rowBase + bc2] = 0;
+                  gids[rowBase + bc2] = 0;
+                }
+              }
+              changed = true;
+              movedAny = true;
+            }
+          } else if (types[nextBase + cc] === -1) {
+            types[nextBase + cc] = types[id0];
+            flags[nextBase + cc] = flags[id0] | (markMovedAsChain ? 4 : 0);
+            gids[nextBase + cc] = 0;
+            types[id0] = -1;
+            flags[id0] = 0;
+            changed = true;
             movedAny = true;
           }
-          writeUp++;
         }
       }
     }
@@ -166,11 +235,13 @@
   var scratchMask = new Uint8Array(SIZE);
 
   // Resolve a swap (or tide-flip) on a copy of the visible grid
-  function simulateSwapOnCompact(baseTypes, baseFlags, gravity, startChain, x, y, checkChain, outNextTypes, outNextFlags) {
+  function simulateSwapOnCompact(baseTypes, baseFlags, gravity, startChain, x, y, checkChain, outNextTypes, outNextFlags, baseGids, outNextGids) {
     var types = outNextTypes || new Int8Array(SIZE);
     var flags = outNextFlags || new Uint8Array(SIZE);
+    var gids = baseGids ? (outNextGids || new Uint16Array(SIZE)) : null;
     types.set(baseTypes);
     flags.set(baseFlags);
+    if (gids) gids.set(baseGids);
 
     // Apply horizontal swap at (x, y) <-> (x+1, y)
     var iL = y * COLS + x;
@@ -182,10 +253,29 @@
     types[iR] = tmpT;
     flags[iR] = tmpF & ~4;
 
-    return resolveCompactBoard(types, flags, gravity, startChain, checkChain, false);
+    return resolveCompactBoard(types, flags, gravity, startChain, checkChain, false, gids);
   }
 
-  function resolveCompactBoard(types, flags, gravity, startChain, checkChain, tideTriggered) {
+  function unwrapAdjacentCell(flags, gids, nIdx) {
+    if (!(flags[nIdx] & 1)) return 0;
+    var bg = gids ? gids[nIdx] : 0;
+    if (bg > 0) {
+      // Touching a 1-row garbage bar thaws the ENTIRE bar into chain-eligible stones!
+      var thawed = 0;
+      for (var k = 0; k < SIZE; k++) {
+        if (gids[k] === bg) {
+          gids[k] = 0;
+          flags[k] = (flags[k] & ~1) | 4;
+          thawed++;
+        }
+      }
+      return thawed;
+    }
+    flags[nIdx] &= ~1;
+    return 1;
+  }
+
+  function resolveCompactBoard(types, flags, gravity, startChain, checkChain, tideTriggered, gids) {
     var totalCleared = 0;
     var totalAttack = 0;
     var totalSeaweedUnwrapped = 0;
@@ -193,7 +283,7 @@
     var maxChain = chainCount;
     var steps = 0;
 
-    settleCompact(types, flags, gravity, tideTriggered);
+    settleCompact(types, flags, gravity, tideTriggered, gids);
 
     while (steps < 12) {
       var matchedCount = findCompactMatches(types, flags, scratchMask);
@@ -222,7 +312,7 @@
       totalAttack += simAtk + chainDelta;
       totalCleared += matchedCount;
 
-      // Clear matched cells & unwrap adjacent seaweed
+      // Clear matched cells & unwrap adjacent seaweed / full garbage bars
       for (var r = 0; r < ROWS; r++) {
         var base = r * COLS;
         for (var c = 0; c < COLS; c++) {
@@ -230,39 +320,22 @@
           if (!scratchMask[idx]) continue;
           types[idx] = -1;
           flags[idx] = 0;
-          if (r > 0 && (flags[idx - COLS] & 1)) {
-            flags[idx - COLS] &= ~1;
-            totalSeaweedUnwrapped++;
-          }
-          if (r < ROWS - 1 && (flags[idx + COLS] & 1)) {
-            flags[idx + COLS] &= ~1;
-            totalSeaweedUnwrapped++;
-          }
-          if (c > 0 && (flags[idx - 1] & 1)) {
-            flags[idx - 1] &= ~1;
-            totalSeaweedUnwrapped++;
-          }
-          if (c < COLS - 1 && (flags[idx + 1] & 1)) {
-            flags[idx + 1] &= ~1;
-            totalSeaweedUnwrapped++;
-          }
+          if (gids) gids[idx] = 0;
+          if (r > 0) totalSeaweedUnwrapped += unwrapAdjacentCell(flags, gids, idx - COLS);
+          if (r < ROWS - 1) totalSeaweedUnwrapped += unwrapAdjacentCell(flags, gids, idx + COLS);
+          if (c > 0) totalSeaweedUnwrapped += unwrapAdjacentCell(flags, gids, idx - 1);
+          if (c < COLS - 1) totalSeaweedUnwrapped += unwrapAdjacentCell(flags, gids, idx + 1);
         }
       }
 
-      // Clear stale chain flags on remaining idle pieces before next gravity drop
-      for (var j = 0; j < SIZE; j++) {
-        flags[j] &= ~4;
-      }
-
+      // Clear stale chain flags on remaining idle pieces (keep chain flags newly granted by thawed bars)
       steps++;
       if (!checkChain) {
-        // Easy CPU does not read chains beyond the first match
-        settleCompact(types, flags, gravity, false);
+        settleCompact(types, flags, gravity, false, gids);
         break;
       }
 
-      // Settle pieces after clear; pieces that move get chainFlag
-      settleCompact(types, flags, gravity, true);
+      settleCompact(types, flags, gravity, true, gids);
     }
 
     return {
@@ -271,7 +344,8 @@
       attack: totalAttack,
       seaweedUnwrapped: totalSeaweedUnwrapped,
       types: types,
-      flags: flags
+      flags: flags,
+      gids: gids
     };
   }
 
@@ -429,8 +503,9 @@
 
     var types = new Int8Array(visible.types);
     var flags = new Uint8Array(visible.flags);
+    var gids = new Uint16Array(visible.gids);
     // Simulate gravity flipping to -1 with moved pieces flagged for chain
-    var sim = resolveCompactBoard(types, flags, -1, visible.chainCount, true, true);
+    var sim = resolveCompactBoard(types, flags, -1, visible.chainCount, true, true, gids);
     var nextShape = evaluateBoardShape(sim.types, sim.flags, -1);
 
     // Check if urgent survival warrants tide-flip
@@ -460,9 +535,10 @@
         var postCands = listCompactSwapCandidates(sim.types, sim.flags);
         var bufT = new Int8Array(SIZE);
         var bufF = new Uint8Array(SIZE);
+        var bufG = new Uint16Array(SIZE);
         for (var i = 0; i < postCands.length; i++) {
           var pc = postCands[i];
-          var pSim = simulateSwapOnCompact(sim.types, sim.flags, -1, 0, pc.x, pc.y, true, bufT, bufF);
+          var pSim = simulateSwapOnCompact(sim.types, sim.flags, -1, 0, pc.x, pc.y, true, bufT, bufF, sim.gids, bufG);
           if (pSim.attack > 0 || pSim.maxChain >= 2) {
             var val = pSim.cleared * 10 + pSim.attack * 25 + (pSim.maxChain >= 2 ? pSim.maxChain * 35 : 0);
             if (val > followBest) followBest = val;
@@ -634,6 +710,7 @@
         var dist = Math.abs(cand.x - board.cursorX) + Math.abs(cand.y - board.cursorY);
         var nextTypes = level.depth >= 2 ? new Int8Array(SIZE) : null;
         var nextFlags = level.depth >= 2 ? new Uint8Array(SIZE) : null;
+        var nextGids = level.depth >= 2 ? new Uint16Array(SIZE) : null;
 
         var sim = simulateSwapOnCompact(
           s.visible.types,
@@ -644,7 +721,9 @@
           cand.y,
           level.checkChain,
           nextTypes,
-          nextFlags
+          nextFlags,
+          s.visible.gids,
+          nextGids
         );
         var nextShape = evaluateBoardShape(sim.types, sim.flags, s.visible.gravity);
         var sc = scoreOutcome(sim, s.baseShape, nextShape, weights, dist, s.urgentDanger);
@@ -658,6 +737,7 @@
           attack: sim.attack,
           types: level.depth >= 2 ? sim.types : null,
           flags: level.depth >= 2 ? sim.flags : null,
+          gids: level.depth >= 2 ? sim.gids : null,
           nextShape: nextShape
         });
 
@@ -701,6 +781,7 @@
     if (s.phase === 'depth2') {
       var tmpT = new Int8Array(SIZE);
       var tmpF = new Uint8Array(SIZE);
+      var tmpG = new Uint16Array(SIZE);
 
       while (s.depth2Idx < s.depth2Top.length) {
         var first = s.depth2Top[s.depth2Idx];
@@ -722,7 +803,9 @@
             c2.y,
             true,
             tmpT,
-            tmpF
+            tmpF,
+            first.gids,
+            tmpG
           );
           var shape2 = evaluateBoardShape(sim2.types, sim2.flags, s.visible.gravity);
           var sc2 = scoreOutcome(sim2, first.nextShape, shape2, weights, dist2, s.urgentDanger);

@@ -688,6 +688,12 @@
         }
       } else if (ev.type === 'seaweedUnwrapTotal' && isPlayer) {
         audio.playSeaweedUnwrap();
+      } else if (ev.type === 'garbageLand') {
+        audio.playGarbageLand(ev.width);
+      } else if (ev.type === 'garbageThawPop') {
+        if (isPlayer || ev.index === 0) {
+          audio.playGarbageThawPop(ev.index);
+        }
       } else if (ev.type === 'tideFlipStart') {
         audio.playTideFlip();
       } else if (ev.type === 'damage') {
@@ -736,14 +742,32 @@
     els.btnTide.disabled = !tideReady;
     els.btnTide.classList.toggle('is-ready', tideReady);
 
+    function formatIncomingBarsLabel(atkVal) {
+      var bars = Core.calcGarbageBarsForAttack ? Core.calcGarbageBarsForAttack(atkVal) : [];
+      if (bars.length === 0) return 'お邪魔バー';
+      var fullCount = 0;
+      var halfCount = 0;
+      for (var bi = 0; bi < bars.length; bi++) {
+        if (bars[bi] >= CONFIG.COLS) fullCount++;
+        else halfCount++;
+      }
+      if (fullCount > 0 && halfCount > 0) {
+        return 'お邪魔 ' + fullCount + '行+バー(' + (CONFIG.GARBAGE_HALF_WIDTH || 4) + ')';
+      }
+      if (fullCount > 0) {
+        return 'お邪魔 ' + fullCount + '行バー';
+      }
+      return 'お邪魔 バー(' + bars[0] + ')';
+    }
+
     if (b0.incomingAttack > 0) {
       var sec0 = (b0.incomingTimer / CONFIG.FPS).toFixed(1);
       els.attackNotice.className = 'attack-notice is-incoming-p1';
-      els.attackNotice.textContent = '◀ お邪魔 ' + (b0.incomingAttack * CONFIG.SEAWEED_PER_ATTACK) + '個 ' + sec0 + 's';
+      els.attackNotice.textContent = '◀ ' + formatIncomingBarsLabel(b0.incomingAttack) + ' ' + sec0 + 's';
     } else if (b1.incomingAttack > 0) {
       var sec1 = (b1.incomingTimer / CONFIG.FPS).toFixed(1);
       els.attackNotice.className = 'attack-notice is-incoming-p2';
-      els.attackNotice.textContent = 'お邪魔 ' + (b1.incomingAttack * CONFIG.SEAWEED_PER_ATTACK) + '個 ' + sec1 + 's ▶';
+      els.attackNotice.textContent = formatIncomingBarsLabel(b1.incomingAttack) + ' ' + sec1 + 's ▶';
     } else {
       els.attackNotice.className = 'attack-notice is-calm';
       els.attackNotice.textContent = (Core.isBoardPinch(b0) || Core.isBoardPinch(b1))
@@ -851,11 +875,13 @@
       compact: false,
       showSwipeHints: isCompactOpp,
       touchFeedback: inputCtrl ? inputCtrl.getTouchFeedback() : null,
+      garbageCharId: state.p2CharId,
       dtScale: dtScale
     });
     Render.drawBoard(els.canvasP2, b1, {
       showCursor: !isCompactOpp,
       compact: isCompactOpp,
+      garbageCharId: state.p1CharId,
       dtScale: dtScale
     });
     Render.drawBattleStage(els.stageCanvas, m, {
@@ -931,7 +957,8 @@
     // Deliver pending incoming attack to self once warning timer completes
     if (b0.incomingAttack > 0) {
       if (b0.incomingTimer > 0) b0.incomingTimer--;
-      if (b0.incomingTimer === 0 && b0.matchGroups.length === 0 && b0.tideTimer === 0) {
+      if (b0.incomingTimer === 0 && b0.matchGroups.length === 0 &&
+          (!b0.thawGroups || b0.thawGroups.length === 0) && b0.tideTimer === 0) {
         var deliver = b0.incomingAttack;
         b0.incomingAttack = 0;
         Core.applyAttackToBoard(b0, deliver);
@@ -948,7 +975,7 @@
         var ev = b0.lastEvents[i];
         if (ev.type === 'pop' || ev.type === 'match' || ev.type === 'tideFlipStart' ||
             ev.type === 'damage' || ev.type === 'swell' || ev.type === 'offset' ||
-            ev.type === 'stopExtend') {
+            ev.type === 'stopExtend' || ev.type === 'garbageLand' || ev.type === 'garbageThawPop') {
           relay.push(ev);
         }
       }
