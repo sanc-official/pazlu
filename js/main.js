@@ -272,6 +272,7 @@
       audio.setPinch(false);
       audio.startBgm(state.bgmMode);
     }
+    if (Render.clearCutIns) Render.clearCutIns(els.cutinCanvas);
     if (inputCtrl) inputCtrl.reset();
     showScreen('battle');
     updateHud();
@@ -437,6 +438,7 @@
         b1.lastEvents = msg.events;
         Render.ingestBoardEvents(els.canvasP2, b1);
         processAudioForBoard(b1, false);
+        processCutInsForBoard(b1, 1);
         b1.lastEvents = [];
       },
       onIncomingAttack: function (msg) {
@@ -690,6 +692,10 @@
         audio.playSeaweedUnwrap();
       } else if (ev.type === 'garbageLand') {
         audio.playGarbageLand(ev.width);
+      } else if (ev.type === 'garbageThawStart') {
+        if (audio.playGarbageThawStart && isPlayer) {
+          audio.playGarbageThawStart();
+        }
       } else if (ev.type === 'garbageThawPop') {
         if (isPlayer || ev.index === 0) {
           audio.playGarbageThawPop(ev.index);
@@ -704,6 +710,23 @@
         audio.playOffset();
       } else if (ev.type === 'stopExtend' && isPlayer) {
         audio.playStopExtend();
+      }
+    }
+  }
+
+  function processCutInsForBoard(board, side) {
+    if (!board || !board.lastEvents || !els.cutinCanvas || !Render.triggerCutIn) return;
+    var isMobile = window.innerWidth < 900;
+    var events = board.lastEvents;
+    for (var i = 0; i < events.length; i++) {
+      var ev = events[i];
+      if (ev.type === 'match' && ev.chain >= 2) {
+        if (isMobile && side === 1 && ev.chain < 3) continue;
+        var charId = side === 0 ? state.p1CharId : state.p2CharId;
+        Render.triggerCutIn(els.cutinCanvas, side, charId, ev.chain);
+        if (audio && audio.playSpecialCutIn) {
+          audio.playSpecialCutIn(ev.chain, side === 0);
+        }
       }
     }
   }
@@ -895,6 +918,21 @@
       Render.drawCharacterBust(els.resultBustP1, state.p1CharId, playerWon ? 'win' : 'lose', state.animTimeSec);
       Render.drawCharacterBust(els.resultBustP2, state.p2CharId, playerWon ? 'lose' : 'win', state.animTimeSec);
     }
+
+    if (els.cutinCanvas && Render.drawCutIns) {
+      var lr = els.cutinCanvas.getBoundingClientRect();
+      var p1r = els.canvasP1.getBoundingClientRect();
+      var p2r = els.canvasP2.getBoundingClientRect();
+      Render.drawCutIns(els.cutinCanvas, {
+        timeSec: state.animTimeSec,
+        dtSec: dtSec || 0,
+        rects: [
+          { x: p1r.left - lr.left, y: p1r.top - lr.top, w: p1r.width, h: p1r.height },
+          { x: p2r.left - lr.left, y: p2r.top - lr.top, w: p2r.width, h: p2r.height }
+        ],
+        isMobile: isCompactOpp
+      });
+    }
   }
 
   // =========================================================================
@@ -931,6 +969,7 @@
         m.roundWinner = -1;
         m.phase = 'countdown';
         m.phaseTimer = CONFIG.COUNTDOWN_TICKS;
+        if (Render.clearCutIns) Render.clearCutIns(els.cutinCanvas);
         if (inputCtrl) inputCtrl.reset();
       }
       updateHud();
@@ -948,6 +987,7 @@
       b0.incomingAttack -= cancel;
       atk0 -= cancel;
       if (b0.incomingAttack === 0) b0.incomingTimer = 0;
+      b0.counterAnimTimer = Math.max(b0.counterAnimTimer || 0, 28);
       b0.lastEvents.push({ type: 'offset', value: cancel });
     }
     if (atk0 > 0 && online) {
@@ -967,6 +1007,7 @@
 
     Render.ingestBoardEvents(els.canvasP1, b0);
     processAudioForBoard(b0, true);
+    processCutInsForBoard(b0, 0);
 
     // Relay notable visual/audio events to opponent's mini board immediately
     if (online && b0.lastEvents.length > 0) {
@@ -975,7 +1016,8 @@
         var ev = b0.lastEvents[i];
         if (ev.type === 'pop' || ev.type === 'match' || ev.type === 'tideFlipStart' ||
             ev.type === 'damage' || ev.type === 'swell' || ev.type === 'offset' ||
-            ev.type === 'stopExtend' || ev.type === 'garbageLand' || ev.type === 'garbageThawPop') {
+            ev.type === 'stopExtend' || ev.type === 'garbageLand' ||
+            ev.type === 'garbageThawStart' || ev.type === 'garbageThawPop') {
           relay.push(ev);
         }
       }
@@ -1035,6 +1077,8 @@
     Render.ingestBoardEvents(els.canvasP2, m.boards[1]);
     processAudioForBoard(m.boards[0], true);
     processAudioForBoard(m.boards[1], false);
+    processCutInsForBoard(m.boards[0], 0);
+    processCutInsForBoard(m.boards[1], 1);
 
     if (audio && m.phase === 'playing') {
       var pinchNow = Core.isBoardPinch(m.boards[0]) || Core.isBoardPinch(m.boards[1]);
@@ -1139,6 +1183,7 @@
     els.canvasP1 = $('canvas-p1');
     els.canvasP2 = $('canvas-p2');
     els.stageCanvas = $('battle-stage');
+    els.cutinCanvas = $('cutin-canvas');
 
     els.modeBadge = $('mode-badge');
     els.selfName = $('self-name');
@@ -1447,6 +1492,42 @@
       if (els.endingTime) els.endingTime.textContent = formatClock(state.storyTotals.totalTicks);
       if (els.endingMaxChain) els.endingMaxChain.textContent = state.storyTotals.maxChain + '連鎖';
       if (els.endingCleared) els.endingCleared.textContent = state.storyTotals.totalCleared + '個';
+    } else if (previewMode === 'battle-fx') {
+      startMatch('goro', { mode: 'cpu', p1Speed: 'slow', stageTheme: 'forge' });
+      state.match.phase = 'playing';
+      state.match.phaseTimer = 0;
+      var pb0 = state.match.boards[0];
+      var pb1 = state.match.boards[1];
+      var gLower = pb0.nextGarbageId++;
+      var gUpper = pb0.nextGarbageId++;
+      for (var pc = 0; pc < CONFIG.COLS; pc++) {
+        pb0.grid[5][pc] = Core.createCell((pc * 2 + 1) % 5, { seaweed: true, garbageId: gUpper });
+        pb0.grid[6][pc] = Core.createCell((pc + 2) % 5, { seaweed: true, garbageId: gLower });
+      }
+      pb0.grid[7][0] = Core.createCell(0);
+      pb0.grid[7][1] = Core.createCell(0);
+      pb0.grid[7][2] = Core.createCell(0);
+      pb0.chainCount = 3;
+      pb0.attackAnimTimer = 42;
+      pb0.attackStrength = 3;
+      pb1.incomingAttack = 6;
+      pb1.incomingTimer = 78;
+      pb1.counterAnimTimer = 26;
+      updateHud();
+    } else if (previewMode === 'cutin') {
+      startMatch('hard', { mode: 'cpu', p1Speed: 'slow', stageTheme: 'storm' });
+      state.match.phase = 'playing';
+      state.match.phaseTimer = 0;
+      updateHud();
+      if (Render.triggerCutIn) {
+        Render.triggerCutIn(els.cutinCanvas, 0, 'nagi', 2);
+        window.setTimeout(function () {
+          Render.triggerCutIn(els.cutinCanvas, 0, 'nagi', 3);
+        }, 500);
+        window.setTimeout(function () {
+          Render.triggerCutIn(els.cutinCanvas, 1, 'hard', 4);
+        }, 2400);
+      }
     } else {
       showScreen('title');
     }

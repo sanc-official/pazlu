@@ -23,6 +23,7 @@
         tideOrbs: [],
         prevFalling: {},
         landingBounce: {},
+        thawReveals: {},
         microShake: 0,
         prismFlash: 0,
         cursorVisX: null,
@@ -493,17 +494,29 @@
           ctx.fillRect(dx, dy, 2.2, 2.2);
         }
       }
-      // Subtle crack lines across thawing bar
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-      ctx.lineWidth = 1.2;
-      for (var ck = 1; ck < cols; ck++) {
-        var ckx = x + ck * cellSize;
-        ctx.beginPath();
-        ctx.moveTo(ckx, by + bevel);
-        ctx.lineTo(ckx - 3, by + bh * 0.45);
-        ctx.lineTo(ckx + 2, by + bh * 0.72);
-        ctx.lineTo(ckx - 1, by + bh - bevel);
-        ctx.stroke();
+      // Progressive branching crack lines across thawing bar (Panel-de-Pon style!)
+      var crackProg = opts.crackProgress !== undefined ? opts.crackProgress : 1;
+      if (crackProg > 0.05) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, ' + (0.35 + 0.42 * crackProg).toFixed(2) + ')';
+        ctx.lineWidth = 1.3;
+        var crackH = (bh - bevel * 2) * Math.min(1, crackProg * 1.15);
+        for (var ck = 1; ck < cols; ck++) {
+          var ckx = x + ck * cellSize;
+          ctx.beginPath();
+          ctx.moveTo(ckx, by + bevel);
+          ctx.lineTo(ckx - 3, by + bevel + crackH * 0.45);
+          if (crackProg > 0.45) {
+            ctx.lineTo(ckx + 2.2, by + bevel + crackH * 0.74);
+            ctx.lineTo(ckx - 1, by + bevel + crackH);
+          }
+          ctx.stroke();
+          if (crackProg > 0.6) {
+            ctx.beginPath();
+            ctx.moveTo(ckx - 3, by + bevel + crackH * 0.45);
+            ctx.lineTo(ckx - 7, by + bevel + crackH * 0.62);
+            ctx.stroke();
+          }
+        }
       }
     } else {
       // Panel-de-Pon style star/flower dot motif tiled cleanly per cell across the slab!
@@ -931,7 +944,25 @@
             }
           }
         }
+      } else if (ev.type === 'garbageThawStart') {
+        if (!reduced) {
+          var tsMidC = ((ev.cStart || 0) + (ev.cEnd !== undefined ? ev.cEnd : (COLS - 1)) + 1) * 0.5;
+          var tsX = m.originX + tsMidC * m.cellSize;
+          var tsY = m.originY + (ev.r + 0.5) * m.cellSize - (m.risePx || 0);
+          fx.rings.push({
+            x: tsX,
+            y: tsY,
+            startR: m.cellSize * 0.35,
+            endR: m.cellSize * Math.max(1.5, (ev.count || 4) * 0.42),
+            color: '#D8FFF9',
+            glowColor: '#7CF7EF',
+            age: 0,
+            duration: 18,
+            showStar: true
+          });
+        }
       } else if (ev.type === 'garbageThawPop') {
+        fx.thawReveals[ev.r + ',' + ev.c] = 18;
         var tx = m.originX + (ev.c + 0.5) * m.cellSize;
         var ty = m.originY + (ev.r + 0.5) * m.cellSize - (m.risePx || 0);
         fx.rings.push({
@@ -992,12 +1023,20 @@
       fx.prismFlash = Math.max(0, fx.prismFlash - ds);
     }
 
-    // Decay soft landing bounces smoothly across any refresh rate (60Hz / 120Hz)
+    // Decay soft landing bounces & garbage-thaw reveal pops smoothly across any refresh rate (60Hz / 120Hz)
     for (var bKey in fx.landingBounce) {
       if (Object.prototype.hasOwnProperty.call(fx.landingBounce, bKey)) {
         fx.landingBounce[bKey] -= ds;
         if (fx.landingBounce[bKey] <= 0) {
           delete fx.landingBounce[bKey];
+        }
+      }
+    }
+    for (var tKey in fx.thawReveals) {
+      if (Object.prototype.hasOwnProperty.call(fx.thawReveals, tKey)) {
+        fx.thawReveals[tKey] -= ds;
+        if (fx.thawReveals[tKey] <= 0) {
+          delete fx.thawReveals[tKey];
         }
       }
     }
@@ -1292,10 +1331,19 @@
         var scaleY = 1;
         var ambientSheen;
 
-        if (cell.garbageId > 0 && cell.thawOpened) {
-          // Freshly revealed stone peeking out as the garbage bar peels open!
-          scaleX *= reduced ? 1.0 : 1.06;
-          scaleY *= reduced ? 1.0 : 1.06;
+        var isThawHeldStone = cell.garbageId > 0 && cell.thawOpened;
+        var thawRevRem = isThawHeldStone ? (fx.thawReveals[r + ',' + c] || 0) : 0;
+        if (isThawHeldStone && !reduced) {
+          if (thawRevRem > 0) {
+            var trProg = 1 - (thawRevRem / 18);
+            var trScale = 0.78 + 0.22 * easeOutBack(trProg);
+            scaleX *= trScale;
+            scaleY *= trScale;
+          } else {
+            var holdPulse = 1 + Math.sin((fx.glintClock || 0) * 0.28 + c * 0.7) * 0.025;
+            scaleX *= holdPulse;
+            scaleY *= holdPulse;
+          }
         }
 
         if (!reduced && !isCompact && cell.state === 'idle' && !cell.seaweed && glintPhase <= 1) {
@@ -1421,8 +1469,8 @@
           ctx.scale(scaleX, scaleY);
           drawGlassPiece(ctx, -cellSize * 0.5, -cellSize * 0.5, cellSize, cell.type, {
             seaweed: cell.garbageId > 0 ? false : cell.seaweed,
-            flashing: flashing || (cell.garbageId > 0 && cell.thawOpened),
-            flashAlpha: (cell.garbageId > 0 && cell.thawOpened) ? 0.32 : flashAlpha,
+            flashing: flashing || isThawHeldStone,
+            flashAlpha: isThawHeldStone ? (thawRevRem > 0 ? 0.52 * (thawRevRem / 18) : 0.16) : flashAlpha,
             sheenProgress: sheenProgress,
             ambientSheen: ambientSheen,
             popped: false
@@ -1431,12 +1479,23 @@
         } else {
           drawGlassPiece(ctx, px, py, cellSize, cell.type, {
             seaweed: cell.garbageId > 0 ? false : cell.seaweed,
-            flashing: flashing || (cell.garbageId > 0 && cell.thawOpened),
-            flashAlpha: (cell.garbageId > 0 && cell.thawOpened) ? 0.32 : flashAlpha,
+            flashing: flashing || isThawHeldStone,
+            flashAlpha: isThawHeldStone ? 0.18 : flashAlpha,
             sheenProgress: sheenProgress,
             ambientSheen: ambientSheen,
             popped: false
           });
+        }
+
+        // Subtle icy shell-frame halo while transformed stones pause during Panel-de-Pon thaw/settle window
+        if (isThawHeldStone && !isCompact) {
+          ctx.save();
+          ctx.strokeStyle = thawRevRem > 0 ? 'rgba(232, 255, 252, 0.88)' : 'rgba(156, 245, 240, 0.54)';
+          ctx.lineWidth = thawRevRem > 0 ? 2.0 : 1.3;
+          ctx.beginPath();
+          roundedRectPath(ctx, px + 1.5, py + 1.5, cellSize - 3, cellSize - 3, Math.max(3, cellSize * 0.14));
+          ctx.stroke();
+          ctx.restore();
         }
       }
     }
@@ -1565,11 +1624,21 @@
         }
       }
 
+      var crackProgVal = 1;
       if (isThawingBar) {
-        var thFlashTicks = CONFIG.GARBAGE_THAW_FLASH_TICKS || 14;
-        bFlashAlpha = 0.22 + 0.36 * Math.abs(Math.sin((slab.timer / thFlashTicks) * Math.PI * 3));
+        var thFlashTicks = CONFIG.GARBAGE_THAW_FLASH_TICKS || 42;
+        if (slab.peelingEdge || slab.timer <= 0) {
+          crackProgVal = 1;
+          bFlashAlpha = 0.14 + 0.16 * Math.abs(Math.sin((board.elapsedTicks || 0) * 0.32));
+        } else {
+          var flProg = Math.max(0, Math.min(1, 1 - (slab.timer / thFlashTicks)));
+          crackProgVal = easeOutQuad(flProg);
+          bFlashAlpha = flProg < 0.22
+            ? (0.72 * (1 - flProg / 0.22) + 0.22)
+            : (0.16 + 0.30 * Math.abs(Math.sin(flProg * Math.PI * 4)));
+        }
         if (!reduced) {
-          bx += Math.sin((board.elapsedTicks || 0) * 2.4) * 1.1;
+          bx += Math.sin((board.elapsedTicks || 0) * 2.1) * (slab.peelingEdge ? 0.7 : 1.35);
         }
       }
 
@@ -1579,6 +1648,7 @@
         palette: garbagePal,
         thawing: isThawingBar,
         flashAlpha: bFlashAlpha,
+        crackProgress: crackProgVal,
         peelingEdge: slab.peelingEdge,
         falling: slab.state === 'falling',
         isCompact: isCompact
@@ -1993,8 +2063,63 @@
   }
 
   // =========================================================================
-  // 2-Head-Tall (二頭身) Chibi Fighters & Live Battle Stage (with Damage Anim!)
+  // 2-Head-Tall (二頭身) Chibi Fighters & Live Battle Stage (Arcade Action V2!)
   // =========================================================================
+
+  var stageFxMap = new WeakMap();
+
+  function getStageFx(canvas) {
+    var sfx = stageFxMap.get(canvas);
+    if (!sfx) {
+      sfx = {
+        dustPuffs: [],
+        clashes: [],
+        sparks: [],
+        cameraShake: 0,
+        lastTimeSec: 0,
+        orbTrailTick: 0,
+        prevAtk0: 0,
+        prevAtk1: 0,
+        prevDmg0: 0,
+        prevDmg1: 0,
+        prevCnt0: 0,
+        prevCnt1: 0,
+        prevIn0: 0,
+        prevIn1: 0
+      };
+      stageFxMap.set(canvas, sfx);
+    }
+    return sfx;
+  }
+
+  function getCharSeed(charId) {
+    if (charId === 'nagi') return 0.0;
+    if (charId === 'easy' || charId === 'moro') return 1.17;
+    if (charId === 'goro') return 2.31;
+    if (charId === 'normal' || charId === 'hakuto') return 0.73;
+    if (charId === 'lulu') return 1.89;
+    return 2.93;
+  }
+
+  function computeBlinkAmount(timeSec, charId, state, reduced) {
+    if (reduced) return 0;
+    if (state !== 'idle' && state !== 'combo' && state !== 'tide' && state !== 'counter') {
+      return 0;
+    }
+    var localT = (timeSec || 0) + getCharSeed(charId) * 1.35;
+    var period = 3.6;
+    var cyc = Math.floor(localT / period);
+    var phase = localT - cyc * period;
+    // Main snappy 125ms blink
+    if (phase < 0.125) {
+      return Math.sin((phase / 0.125) * Math.PI);
+    }
+    // Occasional cute double-blink every 3rd cycle
+    if ((cyc % 3) === 1 && phase >= 0.21 && phase < 0.325) {
+      return Math.sin(((phase - 0.21) / 0.115) * Math.PI);
+    }
+    return 0;
+  }
 
   function drawStar(ctx, x, y, r, color) {
     ctx.save();
@@ -2013,9 +2138,10 @@
     ctx.restore();
   }
 
-  function drawImpactBurst(ctx, x, y, u, progress) {
-    var scale = 0.7 + Math.sin(Math.min(1, progress * 2.2) * Math.PI) * 0.55;
-    var alpha = Math.max(0, 1 - progress * 1.3);
+  function drawImpactBurst(ctx, x, y, u, progress, strength) {
+    var boost = 1 + Math.max(0, (strength || 1) - 1) * 0.18;
+    var scale = (0.72 + Math.sin(Math.min(1, progress * 2.2) * Math.PI) * 0.58) * boost;
+    var alpha = Math.max(0, 1 - progress * 1.25);
     if (alpha <= 0) return;
 
     ctx.save();
@@ -2023,12 +2149,19 @@
     ctx.translate(x, y);
     ctx.scale(scale, scale);
 
+    // Expanding shockwave ring behind comic burst
+    ctx.strokeStyle = '#FFF6C2';
+    ctx.lineWidth = Math.max(1.4, 2.4 * u * (1 - progress * 0.6));
+    ctx.beginPath();
+    ctx.arc(0, 0, (12 + progress * 18) * u, 0, Math.PI * 2);
+    ctx.stroke();
+
     // Outer coral-orange spiky comic burst
     ctx.fillStyle = '#FF6A4D';
     ctx.beginPath();
     for (var i = 0; i < 16; i++) {
       var a = (i / 16) * Math.PI * 2;
-      var rad = (i % 2 === 0 ? 18 : 9) * u;
+      var rad = (i % 2 === 0 ? 19 : 9) * u;
       if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
       else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
     }
@@ -2040,7 +2173,7 @@
     ctx.beginPath();
     for (var j = 0; j < 12; j++) {
       var a2 = (j / 12) * Math.PI * 2 + 0.15;
-      var rad2 = (j % 2 === 0 ? 11 : 5) * u;
+      var rad2 = (j % 2 === 0 ? 11.5 : 5) * u;
       if (j === 0) ctx.moveTo(Math.cos(a2) * rad2, Math.sin(a2) * rad2);
       else ctx.lineTo(Math.cos(a2) * rad2, Math.sin(a2) * rad2);
     }
@@ -2049,17 +2182,164 @@
     ctx.restore();
   }
 
+  // Character-specific signature attack FX rendered during the strike window!
+  function drawSignatureAttackFx(ctx, charId, fxX, fxY, footY, u, facing, strikeProg, strength, reduced) {
+    if (strikeProg <= 0 || strikeProg >= 1) return;
+    var boost = 1 + (Math.max(1, strength || 1) - 1) * 0.22;
+    var fade = Math.sin(strikeProg * Math.PI);
+    var reach = easeOutCubic(strikeProg);
+
+    ctx.save();
+    ctx.translate(fxX, fxY);
+    ctx.scale(facing, 1);
+
+    if (charId === 'nagi') {
+      // Emerald Shiodama twin palm-strike crescent shockwaves + bamboo jewel sparks
+      ctx.globalAlpha = fade * 0.94;
+      ctx.strokeStyle = '#4BF2B5';
+      ctx.lineWidth = Math.max(2.0, 3.4 * u * boost);
+      ctx.beginPath();
+      ctx.arc((10 + reach * 12) * u, -22 * u, (12 + reach * 6) * u * boost, -0.45 * Math.PI, 0.45 * Math.PI);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#FFF5B8';
+      ctx.lineWidth = Math.max(1.4, 2.1 * u);
+      ctx.beginPath();
+      ctx.arc((14 + reach * 15) * u, -22 * u, (8 + reach * 5) * u * boost, -0.38 * Math.PI, 0.38 * Math.PI);
+      ctx.stroke();
+
+      if (!reduced) {
+        drawStar(ctx, (22 + reach * 14) * u, -28 * u, 4.2 * u * boost, '#FFE37A');
+        drawStar(ctx, (19 + reach * 11) * u, -14 * u, 3.4 * u * boost, '#6FF7C8');
+      }
+    } else if (charId === 'easy' || charId === 'moro') {
+      // Bouncy triple sea-bubble & coral ring burst!
+      for (var bi = 0; bi < 3; bi++) {
+        var bp = Math.max(0, Math.min(1, strikeProg * 1.3 - bi * 0.16));
+        if (bp <= 0) continue;
+        var bx = (12 + bp * (16 + bi * 6)) * u;
+        var by = (-20 + (bi - 1) * 7 - Math.sin(bp * Math.PI) * 4) * u;
+        var br = (3.4 + (2 - bi) * 1.3) * u * boost;
+        ctx.globalAlpha = (1 - bp * 0.75) * 0.9;
+        ctx.fillStyle = bi % 2 === 0 ? 'rgba(130, 250, 236, 0.42)' : 'rgba(255, 152, 134, 0.42)';
+        ctx.strokeStyle = bi % 2 === 0 ? '#C7FFF7' : '#FFB5A6';
+        ctx.lineWidth = Math.max(1.2, 1.8 * u);
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else if (charId === 'goro') {
+      // Forge Hammer overhead slam arc + ground shockwave crater & anvil sparks!
+      ctx.globalAlpha = fade * 0.92;
+      ctx.strokeStyle = '#FFB067';
+      ctx.lineWidth = Math.max(2.2, 3.6 * u * boost);
+      ctx.beginPath();
+      ctx.arc(8 * u, -22 * u, 19 * u * boost, -0.58 * Math.PI, 0.18 * Math.PI);
+      ctx.stroke();
+
+      // Ground anvil shockwave ellipse at hammer impact point
+      if (strikeProg > 0.28) {
+        var gp = (strikeProg - 0.28) / 0.72;
+        var groundLocalY = footY - fxY;
+        ctx.globalAlpha = (1 - gp) * 0.9;
+        ctx.strokeStyle = '#FFE28A';
+        ctx.lineWidth = Math.max(1.5, 2.5 * u);
+        ctx.beginPath();
+        ctx.ellipse(20 * u, groundLocalY, (8 + gp * 14) * u * boost, (2.5 + gp * 3.8) * u, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        if (!reduced) {
+          drawStar(ctx, (18 + gp * 9) * u, groundLocalY - (6 + gp * 11) * u, 4.2 * u * boost, '#FF9E44');
+          drawStar(ctx, (24 + gp * 11) * u, groundLocalY - (3 + gp * 7) * u, 3.3 * u, '#FFF3A8');
+        }
+      }
+    } else if (charId === 'normal' || charId === 'hakuto') {
+      // Golden Lighthouse Beacon cross-flare + sapphire tidal pulse ring!
+      var lx = (16 + reach * 4) * u;
+      var ly = -24 * u;
+      ctx.globalAlpha = fade * 0.92;
+      var beamGrad = ctx.createLinearGradient(lx, ly, lx + 30 * u * boost, ly);
+      beamGrad.addColorStop(0, 'rgba(255, 248, 184, 0.92)');
+      beamGrad.addColorStop(0.55, 'rgba(104, 184, 247, 0.52)');
+      beamGrad.addColorStop(1, 'rgba(104, 184, 247, 0)');
+      ctx.fillStyle = beamGrad;
+      ctx.beginPath();
+      ctx.moveTo(lx, ly - 3 * u);
+      ctx.lineTo(lx + 30 * u * boost, ly - 11 * u * boost);
+      ctx.lineTo(lx + 30 * u * boost, ly + 11 * u * boost);
+      ctx.lineTo(lx, ly + 3 * u);
+      ctx.closePath();
+      ctx.fill();
+
+      drawStar(ctx, lx + 2 * u, ly, 6.2 * u * boost, '#FFF7C2');
+    } else if (charId === 'lulu') {
+      // Diva Aurora Melody ripple rings + dancing musical notes!
+      ctx.globalAlpha = fade * 0.92;
+      for (var ri = 0; ri < 2; ri++) {
+        var rp = Math.max(0, Math.min(1, strikeProg * 1.2 - ri * 0.22));
+        if (rp <= 0) continue;
+        ctx.strokeStyle = ri === 0 ? '#7CF7F0' : '#E59BFF';
+        ctx.lineWidth = Math.max(1.4, (2.6 - rp * 1.4) * u);
+        ctx.beginPath();
+        ctx.arc((15 + rp * 14) * u, -24 * u, (6 + rp * 11) * u * boost, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (!reduced) {
+        ctx.save();
+        ctx.scale(facing, 1); // unflip text glyph so notes face upright!
+        ctx.fillStyle = '#FFE98A';
+        ctx.font = '900 ' + Math.max(9, Math.round(12 * u * boost)) + 'px sans-serif';
+        ctx.fillText('♪', facing * (18 + reach * 12) * u, (-28 - reach * 7) * u);
+        ctx.fillStyle = '#B4FFF9';
+        ctx.font = '900 ' + Math.max(8, Math.round(10 * u * boost)) + 'px sans-serif';
+        ctx.fillText('♫', facing * (12 + reach * 16) * u, (-15 - reach * 5) * u);
+        ctx.restore();
+      }
+    } else {
+      // Boss Garan: Twin Storm Wind-Blades + Crackling Cyan-Violet Lightning!
+      ctx.globalAlpha = fade * 0.95;
+      ctx.strokeStyle = '#9EFAFF';
+      ctx.lineWidth = Math.max(2.0, 3.2 * u * boost);
+      ctx.beginPath();
+      ctx.arc((13 + reach * 15) * u, -25 * u, 15 * u * boost, -0.44 * Math.PI, 0.36 * Math.PI);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#C98BFF';
+      ctx.lineWidth = Math.max(1.5, 2.3 * u * boost);
+      ctx.beginPath();
+      ctx.arc((18 + reach * 18) * u, -21 * u, 11 * u * boost, -0.38 * Math.PI, 0.42 * Math.PI);
+      ctx.stroke();
+
+      if (!reduced) {
+        ctx.strokeStyle = '#FFF6B8';
+        ctx.lineWidth = Math.max(1.4, 2.1 * u);
+        ctx.beginPath();
+        ctx.moveTo(14 * u, -34 * u);
+        ctx.lineTo((21 + reach * 8) * u, -26 * u);
+        ctx.lineTo((17 + reach * 8) * u, -23 * u);
+        ctx.lineTo((27 + reach * 11) * u, -15 * u);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+
   // Draw one adorable 2-head-tall chibi character anchored at foot baseline (footX, footY)
   // facing: +1 (right) or -1 (left)
-  // anim: { state: 'idle'|'attack'|'damage'|'pinch'|'win'|'lose', timeSec, attackTimer, damageTimer, reduced }
+  // anim: { state, timeSec, attackTimer, attackMaxTicks, attackStrength, damageTimer, damageStrength, counterTimer, chainCount, tideActive, isWideStrip, reduced }
   function drawChibiFighter(ctx, charId, footX, footY, scale, facing, anim) {
     anim = anim || {};
     var state = anim.state || 'idle';
     var t = anim.timeSec || 0;
     var reduced = Boolean(anim.reduced);
+    var isWideStrip = Boolean(anim.isWideStrip);
     var u = scale;
+    var atkStrength = Math.max(1, Math.min(3, anim.attackStrength || 1));
+    var dmgStrength = Math.max(1, Math.min(3, anim.damageStrength || 1));
+    var jumpCap = isWideStrip ? 3.5 : 15.0;
 
-    // Compute dynamic pose transforms per state
+    // Articulated pose transforms (body + secondary follow-through head + weapon swing)
     var offX = 0;
     var offY = 0;
     var tilt = 0;
@@ -2068,70 +2348,197 @@
     var armRaise = 0;
     var hitFlash = false;
     var dmgProg = 0;
+    var strikeProg = 0;
+    var showAfterimage = false;
+    var pose = {
+      headOffX: 0,
+      headOffY: 0,
+      headTilt: 0,
+      attackSwing: 0,
+      attackPhase: 0,
+      attackStrength: atkStrength,
+      blink: computeBlinkAmount(t, charId, state, reduced)
+    };
 
     if (state === 'damage') {
+      var dtMax = 48;
       var dtRem = anim.damageTimer !== undefined ? anim.damageTimer : 24;
-      dmgProg = Math.max(0, Math.min(1, 1 - dtRem / 44));
-      if (dmgProg < 0.22) {
-        // Sharp knockback + pop into air
-        var p1 = dmgProg / 0.22;
-        offX = -facing * 13 * u * p1;
-        offY = -10 * u * Math.sin(p1 * Math.PI * 0.65);
-        tilt = -facing * 0.3 * p1;
-        sqX = 1.12;
-        sqY = 0.88;
-        hitFlash = !reduced && (Math.floor(dtRem / 2) % 2 === 0);
-      } else if (dmgProg < 0.72) {
-        // Reeling & wobbling on impact recovery
-        var p2 = (dmgProg - 0.22) / 0.5;
-        var shake = reduced ? 0 : Math.sin(dtRem * 2.2) * 3.2 * u * (1 - p2);
-        offX = -facing * 13 * u * (1 - p2 * 0.55) + shake;
-        offY = -Math.abs(Math.sin(p2 * Math.PI * 2)) * 4 * u * (1 - p2);
-        tilt = -facing * (0.28 * (1 - p2));
-        sqX = 1 + Math.sin(p2 * Math.PI * 3) * 0.08;
-        sqY = 1 - Math.sin(p2 * Math.PI * 3) * 0.08;
-        hitFlash = !reduced && dmgProg < 0.38 && (Math.floor(dtRem / 2) % 2 === 0);
+      dmgProg = Math.max(0, Math.min(1, 1 - dtRem / dtMax));
+      var kbDist = (11.5 + dmgStrength * 2.8) * (isWideStrip ? 0.72 : 1.0);
+      if (dmgProg < 0.15) {
+        // Beat 1: Crisp Hit-Stop Crunch!
+        var p0 = dmgProg / 0.15;
+        offX = -facing * 4.5 * u * p0;
+        offY = -Math.min(jumpCap, 2.5) * u * p0;
+        tilt = -facing * 0.18 * p0;
+        sqX = 1 + 0.20 * Math.sin(p0 * Math.PI * 0.5);
+        sqY = 1 - 0.18 * Math.sin(p0 * Math.PI * 0.5);
+        pose.headOffX = -3.2 * u * p0;
+        pose.headTilt = -0.22 * p0;
+        hitFlash = !reduced;
+      } else if (dmgProg < 0.70) {
+        // Beat 2: Parabolic Knockback Arc & Mid-way Ground Bounce
+        var p2 = (dmgProg - 0.15) / 0.55;
+        var bounceArc = p2 < 0.62
+          ? Math.sin((p2 / 0.62) * Math.PI)
+          : Math.sin(((p2 - 0.62) / 0.38) * Math.PI) * 0.42;
+        var shake = reduced ? 0 : Math.sin(dtRem * 2.4) * 2.4 * u * (1 - p2);
+        offX = -facing * kbDist * u * (1 - p2 * 0.35) + shake;
+        offY = -Math.min(jumpCap, (8.5 + dmgStrength * 1.6) * bounceArc) * u;
+        tilt = -facing * (0.34 * (1 - p2 * 0.75));
+        sqX = 1 - bounceArc * 0.08 + (1 - bounceArc) * 0.06;
+        sqY = 1 + bounceArc * 0.08 - (1 - bounceArc) * 0.06;
+        pose.headOffY = -bounceArc * 1.8 * u;
+        pose.headTilt = -0.18 * (1 - p2);
+        hitFlash = !reduced && dmgProg < 0.32 && (Math.floor(dtRem / 2) % 2 === 0);
       } else {
-        // Cute hop back to stance
-        var p3 = (dmgProg - 0.72) / 0.28;
-        offX = -facing * 5.8 * u * (1 - p3);
-        offY = -Math.sin(p3 * Math.PI) * 5 * u;
-        tilt = 0;
+        // Beat 3: Rapid Cute Head-Shake & Springy Hop Back to Stance
+        var p3 = (dmgProg - 0.70) / 0.30;
+        offX = -facing * kbDist * 0.65 * u * (1 - easeOutCubic(p3));
+        offY = -Math.min(jumpCap, Math.sin(p3 * Math.PI) * 4.8) * u;
+        pose.headTilt = reduced ? 0 : Math.sin(p3 * Math.PI * 4) * 0.16 * (1 - p3);
       }
       armRaise = 1;
     } else if (state === 'attack') {
-      var atRem = anim.attackTimer !== undefined ? anim.attackTimer : 18;
-      var ap = Math.max(0, Math.min(1, 1 - atRem / 34));
-      var lunge = Math.sin(ap * Math.PI);
-      offX = facing * 15 * u * lunge;
-      offY = -6 * u * lunge;
-      tilt = facing * 0.18 * lunge;
-      sqX = 1 + 0.08 * lunge;
-      sqY = 1 - 0.06 * lunge;
-      armRaise = 0.9;
+      var atMax = anim.attackMaxTicks || (atkStrength >= 3 ? 52 : (atkStrength === 2 ? 46 : 40));
+      var atRem = anim.attackTimer !== undefined ? anim.attackTimer : Math.floor(atMax * 0.5);
+      var ap = Math.max(0, Math.min(1, 1 - atRem / atMax));
+      pose.attackPhase = ap;
+      var dashDist = (14.5 + atkStrength * 4.2) * (isWideStrip ? 0.68 : 1.0);
+      var isAerialChar = (charId === 'hard' || charId === 'garan' || charId === 'lulu');
+      var leapH = Math.min(jumpCap, (isAerialChar ? 11.5 : 6.8) + atkStrength * 1.4);
+
+      if (ap < 0.22) {
+        // Beat 1: Anticipation / Wind-up (タメ)
+        var wu = easeOutQuad(ap / 0.22);
+        offX = -facing * (4.8 + atkStrength * 1.1) * u * wu;
+        offY = 1.6 * u * wu;
+        tilt = -facing * 0.12 * wu;
+        sqX = 1 + 0.11 * wu;
+        sqY = 1 - 0.11 * wu;
+        armRaise = 0.55 * wu;
+        pose.attackSwing = -wu;
+        pose.headOffX = -1.8 * u * wu;
+        pose.headOffY = 1.2 * u * wu;
+        pose.headTilt = -0.12 * wu;
+      } else if (ap < 0.62) {
+        // Beat 2: Snap Dash & Signature Strike!
+        var st = (ap - 0.22) / 0.40;
+        var eSt = easeOutCubic(st);
+        strikeProg = st;
+        offX = facing * (-4.8 + (dashDist + 4.8) * eSt) * u;
+        offY = -Math.sin(st * Math.PI) * leapH * u;
+        tilt = facing * (0.22 * Math.sin(st * Math.PI * 0.85));
+        sqX = 1 + 0.09 * Math.sin(st * Math.PI);
+        sqY = 1 - 0.06 * Math.sin(st * Math.PI);
+        armRaise = 1.0;
+        pose.attackSwing = -1 + 2 * Math.min(1, st * 1.55);
+        pose.headOffX = 2.4 * u * Math.sin(st * Math.PI);
+        pose.headTilt = 0.10 * Math.sin(st * Math.PI);
+        showAfterimage = !reduced && atkStrength >= 2 && st < 0.72;
+      } else {
+        // Beat 3: Follow-Through & Elastic Return
+        var rt = (ap - 0.62) / 0.38;
+        var eRt = easeOutCubic(rt);
+        offX = facing * dashDist * (1 - eRt) * u;
+        offY = -Math.min(jumpCap, Math.sin(rt * Math.PI) * 3.2) * u;
+        tilt = facing * 0.12 * (1 - eRt);
+        armRaise = 1 - eRt * 0.85;
+        pose.attackSwing = 1 - eRt;
+        pose.headOffY = -Math.sin(rt * Math.PI) * 1.2 * u;
+      }
+    } else if (state === 'counter') {
+      var ctRem = anim.counterTimer !== undefined ? anim.counterTimer : 14;
+      var cp = Math.max(0, Math.min(1, 1 - ctRem / 28));
+      var guardRecoil = Math.sin(cp * Math.PI);
+      offX = -facing * 3.8 * u * guardRecoil;
+      offY = -Math.min(jumpCap, 2.8 * guardRecoil) * u;
+      tilt = facing * 0.11 * (1 - cp * 0.5);
+      sqX = 1 + 0.06 * guardRecoil;
+      sqY = 1 - 0.05 * guardRecoil;
+      armRaise = 0.95;
+      pose.attackSwing = 0.75;
+      pose.headTilt = 0.06 * guardRecoil;
+    } else if (state === 'tide') {
+      // Levitating tidal aura stance during 6s 潮返し!
+      var floatWave = reduced ? 0 : Math.sin(t * 6.2);
+      offY = -Math.min(jumpCap, 3.0 + (floatWave * 0.5 + 0.5) * 2.2) * u;
+      sqX = 1 - floatWave * 0.03;
+      sqY = 1 + floatWave * 0.035;
+      armRaise = 0.72 + (reduced ? 0 : Math.sin(t * 5.0) * 0.16);
+      pose.headOffY = reduced ? 0 : -Math.sin(t * 6.2 - 0.5) * 1.3 * u;
+      pose.headTilt = reduced ? 0 : Math.sin(t * 3.1) * 0.055;
+    } else if (state === 'combo') {
+      // Energetic combo cheer step on matches, active chains, and garbage thaws!
+      var cheerHop = reduced ? 0 : Math.abs(Math.sin(t * 12.5));
+      offY = -Math.min(jumpCap, cheerHop * 5.0) * u;
+      sqX = 1 - cheerHop * 0.055;
+      sqY = 1 + cheerHop * 0.065;
+      armRaise = 0.78;
+      pose.attackSwing = 0.45;
+      pose.headOffY = -cheerHop * 1.4 * u;
+      pose.headTilt = reduced ? 0 : Math.sin(t * 6.25) * 0.075;
     } else if (state === 'win') {
-      var hop = reduced ? 0 : Math.abs(Math.sin(t * 7.5));
-      offY = -hop * 10 * u;
-      sqX = 1 - hop * 0.07;
-      sqY = 1 + hop * 0.09;
+      var hop = reduced ? 0 : Math.abs(Math.sin(t * 7.6));
+      offY = -Math.min(jumpCap + 2, hop * 10.5) * u;
+      sqX = 1 - hop * 0.075 + (1 - hop) * 0.04;
+      sqY = 1 + hop * 0.095 - (1 - hop) * 0.04;
       armRaise = 1;
+      pose.headOffY = reduced ? 0 : -Math.max(0, Math.sin(t * 7.6 - 0.35)) * 1.8 * u;
+      pose.headTilt = reduced ? 0 : Math.sin(t * 3.8) * 0.07;
     } else if (state === 'lose') {
       offY = 4 * u;
       tilt = -facing * 0.62;
       sqX = 1.08;
       sqY = 0.9;
+      pose.headOffY = 1.5 * u;
+      pose.headTilt = -0.12;
     } else if (state === 'pinch') {
-      var sh = reduced ? 0 : Math.sin(t * 28) * 1.6 * u;
-      var bounceP = reduced ? 0 : Math.abs(Math.sin(t * 9.5));
+      var sh = reduced ? 0 : Math.sin(t * 28) * 1.7 * u;
+      var bounceP = reduced ? 0 : Math.abs(Math.sin(t * 10.5));
       offX = sh;
-      offY = -bounceP * 3.5 * u;
-      armRaise = 0.85;
+      offY = -Math.min(jumpCap, bounceP * 3.8) * u;
+      tilt = reduced ? 0 : Math.sin(t * 14) * 0.07;
+      armRaise = 0.88;
+      pose.headOffY = -bounceP * 1.1 * u;
+      pose.headTilt = reduced ? 0 : Math.sin(t * 14 - 0.4) * 0.08;
     } else {
-      // Cute bouncy 2-head-tall idle
-      var b = reduced ? 0 : Math.sin(t * 5.4);
-      offY = -Math.max(0, b) * 3.2 * u;
-      sqX = 1 - b * 0.045;
-      sqY = 1 + b * 0.045;
+      // Living 2-head-tall articulated idle: feet stay planted while torso breathes & big head lags softly!
+      var b = reduced ? 0 : Math.sin(t * 5.2);
+      var bLag = reduced ? 0 : Math.sin(t * 5.2 - 0.58);
+      offY = -Math.max(0, b) * 1.35 * u;
+      sqX = 1 - b * 0.036;
+      sqY = 1 + b * 0.038;
+      armRaise = reduced ? 0 : (Math.sin(t * 5.2 - 0.3) * 0.08 + 0.08);
+      pose.headOffY = -bLag * 1.55 * u;
+      pose.headTilt = reduced ? 0 : Math.sin(t * 2.6) * 0.038;
+    }
+
+    // Under-foot Tide-Flip or Multi-Chain Power Aura Ring!
+    var chainLv = anim.chainCount || 0;
+    if (anim.tideActive || state === 'tide') {
+      ctx.save();
+      var trSpin = reduced ? 0 : t * 4.5;
+      ctx.strokeStyle = 'rgba(124, 247, 239, 0.78)';
+      ctx.lineWidth = Math.max(1.4, 2.2 * u);
+      ctx.beginPath();
+      ctx.ellipse(footX + offX, footY + 0.5 * u, 19 * u, 5.4 * u, 0, trSpin, trSpin + Math.PI * 1.45);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 246, 184, 0.62)';
+      ctx.lineWidth = Math.max(1.0, 1.5 * u);
+      ctx.beginPath();
+      ctx.ellipse(footX + offX, footY - 2.5 * u, 14.5 * u, 4.0 * u, 0, -trSpin, -trSpin + Math.PI * 1.3);
+      ctx.stroke();
+      ctx.restore();
+    } else if (chainLv >= 2) {
+      ctx.save();
+      var chPulse = reduced ? 1 : (0.92 + 0.14 * Math.sin(t * 14));
+      ctx.strokeStyle = chainLv >= 3 ? 'rgba(255, 227, 122, 0.85)' : 'rgba(140, 244, 236, 0.75)';
+      ctx.lineWidth = Math.max(1.4, 2.2 * u);
+      ctx.beginPath();
+      ctx.ellipse(footX + offX, footY + 0.5 * u, 18 * u * chPulse, 5.0 * u * chPulse, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     }
 
     // Ground shadow
@@ -2143,63 +2550,106 @@
     ctx.fill();
     ctx.restore();
 
+    function renderSelectedBody() {
+      if (charId === 'nagi') {
+        drawChibiPandaBody(ctx, u, state, armRaise, t, reduced);
+      } else if (charId === 'easy' || charId === 'moro') {
+        drawChibiMoroBody(ctx, u, state, armRaise, t, reduced);
+      } else if (charId === 'goro') {
+        drawChibiGoroBody(ctx, u, state, armRaise, t, reduced);
+      } else if (charId === 'normal' || charId === 'hakuto') {
+        drawChibiHakutoBody(ctx, u, state, armRaise, t, reduced);
+      } else if (charId === 'lulu') {
+        drawChibiLuluBody(ctx, u, state, armRaise, t, reduced);
+      } else {
+        drawChibiGaranBody(ctx, u, state, armRaise, t, reduced);
+      }
+    }
+
+    var prevPose = ctx._chibiPose;
+    ctx._chibiPose = pose;
+
+    // Speed-dash motion afterimage ghost on strong/super attacks (strength >= 2)
+    if (showAfterimage) {
+      ctx.save();
+      ctx.globalAlpha = 0.26;
+      ctx.translate(footX + offX - facing * 7.5 * u, footY + offY + 1.2 * u);
+      ctx.rotate(tilt * 0.85);
+      ctx.scale(facing * sqX, sqY);
+      renderSelectedBody();
+      ctx.restore();
+    }
+
     ctx.save();
     ctx.translate(footX + offX, footY + offY);
     ctx.rotate(tilt);
     ctx.scale(facing * sqX, sqY);
 
-    if (charId === 'nagi') {
-      drawChibiPandaBody(ctx, u, state, armRaise, t, reduced);
-    } else if (charId === 'easy' || charId === 'moro') {
-      drawChibiMoroBody(ctx, u, state, armRaise, t, reduced);
-    } else if (charId === 'goro') {
-      drawChibiGoroBody(ctx, u, state, armRaise, t, reduced);
-    } else if (charId === 'normal' || charId === 'hakuto') {
-      drawChibiHakutoBody(ctx, u, state, armRaise, t, reduced);
-    } else if (charId === 'lulu') {
-      drawChibiLuluBody(ctx, u, state, armRaise, t, reduced);
-    } else {
-      drawChibiGaranBody(ctx, u, state, armRaise, t, reduced);
-    }
+    renderSelectedBody();
 
     // Brief white/red damage flash sheen over chibi sprite
     if (hitFlash) {
       ctx.globalCompositeOperation = 'source-atop';
-      ctx.fillStyle = 'rgba(255, 225, 210, 0.55)';
-      ctx.fillRect(-35 * u, -65 * u, 70 * u, 72 * u);
+      ctx.fillStyle = 'rgba(255, 225, 210, 0.58)';
+      ctx.fillRect(-35 * u, -68 * u, 70 * u, 75 * u);
     }
 
     ctx.restore();
+    ctx._chibiPose = prevPose;
 
     // Post-transform FX overlays (world coordinates, unflipped)
     if (state === 'damage') {
       // Comic impact starburst on initial hit
-      if (dmgProg < 0.45) {
-        drawImpactBurst(ctx, footX + offX + facing * 12 * u, footY + offY - 30 * u, u, dmgProg / 0.45);
+      if (dmgProg < 0.46) {
+        drawImpactBurst(ctx, footX + offX + facing * 12 * u, footY + offY - 30 * u, u, dmgProg / 0.46, dmgStrength);
       }
       // Orbiting dizzy stars above head
-      var starA = t * 8;
+      var starA = t * 8.5;
       drawStar(ctx, footX + offX + Math.cos(starA) * 14 * u, footY + offY - 56 * u + Math.sin(starA) * 3 * u, 4.8 * u, '#FFE37A');
       drawStar(ctx, footX + offX + Math.cos(starA + Math.PI) * 14 * u, footY + offY - 56 * u + Math.sin(starA + Math.PI) * 3 * u, 4 * u, '#FFF8D6');
-      // Sweat drop flying off
+      // Dual sweat droplets flying off
       ctx.fillStyle = '#7CE5DF';
       ctx.beginPath();
-      ctx.arc(footX + offX - facing * 18 * u, footY + offY - 46 * u, 2.8 * u, 0, Math.PI * 2);
+      ctx.arc(footX + offX - facing * (17 + dmgProg * 7) * u, footY + offY - (47 - dmgProg * 6) * u, 2.8 * u, 0, Math.PI * 2);
+      ctx.arc(footX + offX - facing * (12 + dmgProg * 9) * u, footY + offY - (53 - dmgProg * 4) * u, 2.0 * u, 0, Math.PI * 2);
       ctx.fill();
     } else if (state === 'attack') {
-      // Forward punch/energy crescent aura
+      if (pose.attackPhase < 0.22 && !reduced) {
+        // Charge glint at cocked hand/weapon during wind-up!
+        var chargeS = (pose.attackPhase / 0.22) * 4.4 * u;
+        drawStar(ctx, footX + offX - facing * 11 * u, footY + offY - 26 * u, chargeS, '#FFF5B8');
+      } else if (strikeProg > 0) {
+        drawSignatureAttackFx(ctx, charId, footX + offX, footY + offY, footY, u, facing, strikeProg, atkStrength, reduced);
+      }
+    } else if (state === 'counter') {
+      // Luminous sea-glass deflection barrier arc in front of defending fighter!
+      var cProg = anim.counterTimer !== undefined ? (anim.counterTimer / 28) : 0.6;
       ctx.save();
-      ctx.strokeStyle = '#FFE37A';
-      ctx.lineWidth = Math.max(1.8, 2.6 * u);
+      ctx.globalAlpha = Math.min(1, cProg * 1.35);
+      ctx.strokeStyle = '#7CF7EF';
+      ctx.lineWidth = Math.max(2.0, 3.2 * u);
       ctx.beginPath();
-      ctx.arc(footX + offX + facing * 14 * u, footY + offY - 22 * u, 11 * u,
-        facing > 0 ? -0.4 * Math.PI : 0.6 * Math.PI,
-        facing > 0 ? 0.4 * Math.PI : 1.4 * Math.PI);
+      ctx.arc(footX + offX + facing * 10 * u, footY + offY - 25 * u, 16 * u,
+        facing > 0 ? -0.42 * Math.PI : 0.58 * Math.PI,
+        facing > 0 ? 0.42 * Math.PI : 1.42 * Math.PI);
       ctx.stroke();
+      ctx.strokeStyle = '#FFF7C2';
+      ctx.lineWidth = Math.max(1.1, 1.7 * u);
+      ctx.beginPath();
+      ctx.arc(footX + offX + facing * 12.5 * u, footY + offY - 25 * u, 13 * u,
+        facing > 0 ? -0.32 * Math.PI : 0.68 * Math.PI,
+        facing > 0 ? 0.32 * Math.PI : 1.32 * Math.PI);
+      ctx.stroke();
+      if (!reduced) {
+        drawStar(ctx, footX + offX + facing * 24 * u, footY + offY - 28 * u, 4.2 * u, '#FFF7C2');
+      }
       ctx.restore();
+    } else if (state === 'combo' && !reduced) {
+      var spPulse = 0.7 + 0.3 * Math.sin(t * 14);
+      drawStar(ctx, footX + offX + facing * 17 * u, footY + offY - 46 * u, 3.6 * u * spPulse, '#FFE37A');
     } else if (state === 'pinch') {
-      // Nervous sweat droplet
-      var dropY = reduced ? 0 : (Math.sin(t * 9) * 2 * u);
+      // Nervous sweat droplets on both sides during frantic panic dance
+      var dropY = reduced ? 0 : (Math.sin(t * 11) * 2.2 * u);
       ctx.fillStyle = '#6FD3CE';
       ctx.beginPath();
       ctx.moveTo(footX + offX - facing * 18 * u, footY + offY - 49 * u + dropY);
@@ -2215,6 +2665,22 @@
       var dizzyA = t * 5;
       drawStar(ctx, footX + Math.cos(dizzyA) * 12 * u, footY - 38 * u + Math.sin(dizzyA) * 3 * u, 4 * u, '#FFE37A');
       drawStar(ctx, footX + Math.cos(dizzyA + Math.PI) * 12 * u, footY - 38 * u + Math.sin(dizzyA + Math.PI) * 3 * u, 3.5 * u, '#E9DCC3');
+    }
+
+    // Floating active Chain Badge right above chaining fighter on spacious PC stage!
+    if (chainLv >= 2 && !isWideStrip) {
+      ctx.save();
+      var badgeY = footY + offY - 62 * u;
+      ctx.font = '900 ' + Math.max(9, Math.round(10.5 * u)) + 'px "Hiragino Sans", "Noto Sans JP", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = Math.max(2.4, 3.2 * u);
+      ctx.strokeStyle = 'rgba(8, 18, 26, 0.92)';
+      var cText = chainLv + '連鎖!';
+      ctx.strokeText(cText, footX + offX, badgeY);
+      ctx.fillStyle = chainLv >= 3 ? '#FFE37A' : '#8CF4EC';
+      ctx.fillText(cText, footX + offX, badgeY);
+      ctx.restore();
     }
   }
 
@@ -2322,13 +2788,29 @@
       return;
     }
 
-    // Standard / Attack: Rich vertical-gradient gemstone iris + dual glossy catchlights!
+    // Natural organic eye blink during idle / combo / tide / counter!
+    var poseBlink = (ctx._chibiPose && ctx._chibiPose.blink) || 0;
+    if (poseBlink > 0.72) {
+      ctx.strokeStyle = onDark ? '#FFFFFF' : outline;
+      ctx.lineWidth = Math.max(1.5, 2.2 * u);
+      ctx.beginPath();
+      ctx.moveTo(lx - eyeR * 0.95, ey + 0.6 * u);
+      ctx.quadraticCurveTo(lx, ey + 1.8 * u, lx + eyeR * 0.95, ey + 0.5 * u);
+      ctx.moveTo(rx - eyeR * 0.95, ey + 0.5 * u);
+      ctx.quadraticCurveTo(rx, ey + 1.8 * u, rx + eyeR * 0.95, ey + 0.6 * u);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    // Standard / Attack / Counter / Combo / Tide: Rich vertical-gradient gemstone iris + dual glossy catchlights!
+    var blinkScaleY = poseBlink > 0.05 ? Math.max(0.28, 1 - poseBlink * 0.95) : 1;
     var centers = [lx, rx];
     for (var ei = 0; ei < 2; ei++) {
       var ex = centers[ei];
       var isRight = ei === 1;
       var rxEye = eyeR * (style === 'sharp' ? 1.05 : 0.95);
-      var ryEye = eyeR * (style === 'sharp' ? 0.82 : (style === 'lash' ? 1.15 : 1.08));
+      var ryEye = eyeR * (style === 'sharp' ? 0.82 : (style === 'lash' ? 1.15 : 1.08)) * blinkScaleY;
 
       // Sclera base
       ctx.fillStyle = '#FFFFFF';
@@ -2369,7 +2851,7 @@
       ctx.strokeStyle = onDark ? 'rgba(255,255,255,0.22)' : outline;
       ctx.lineWidth = Math.max(1.3, 1.9 * u);
       ctx.beginPath();
-      if (style === 'sharp' || state === 'attack') {
+      if (style === 'sharp' || state === 'attack' || state === 'counter') {
         var slant = isRight ? -1 : 1;
         ctx.moveTo(ex - rxEye * 1.15, ey - ryEye * (0.85 + slant * 0.22));
         ctx.lineTo(ex + rxEye * 1.15, ey - ryEye * (0.85 - slant * 0.22));
@@ -2394,8 +2876,8 @@
       }
     }
 
-    // Determined eyebrows on attack or fierce/gentle characters
-    if (state === 'attack' || style === 'fierce' || style === 'sharp') {
+    // Determined eyebrows on attack, counter, or fierce/sharp characters
+    if (state === 'attack' || state === 'counter' || style === 'fierce' || style === 'sharp') {
       ctx.strokeStyle = browColor;
       ctx.lineWidth = Math.max(1.5, 2.3 * u);
       var browY = ey - eyeR * 1.65;
@@ -2600,16 +3082,19 @@
     ctx.ellipse(0, -23.2 * u, 11.5 * u, 2.8 * u, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Front arm
+    // Front arm (wind-up pullback -> emerald palm-strike thrust!)
+    var pPose = ctx._chibiPose || { headOffX: 0, headOffY: 0, headTilt: 0, attackSwing: 0 };
     ctx.save();
     ctx.translate(10.5 * u, -17 * u);
-    var frontRot = state === 'attack' ? -1.48 : (armRaise > 0 ? -2.22 : -0.35);
+    var frontRot = state === 'attack'
+      ? (-0.45 - pPose.attackSwing * 1.18)
+      : (armRaise > 0 ? (-0.35 - armRaise * 1.85) : -0.35);
     ctx.rotate(frontRot);
     ctx.fillStyle = dark;
     ctx.beginPath();
     ctx.ellipse(0, 4.5 * u, 4.9 * u, 7.6 * u, 0, 0, Math.PI * 2);
     ctx.fill();
-    if (state === 'attack' || state === 'win') {
+    if (state === 'attack' || state === 'win' || state === 'combo' || state === 'counter') {
       ctx.fillStyle = '#FA9EAA';
       ctx.beginPath();
       ctx.arc(0, 8.2 * u, 2.1 * u, 0, Math.PI * 2);
@@ -2617,8 +3102,12 @@
     }
     ctx.restore();
 
-    // ---- BIG ADORABLE 2-HEAD-TALL PANDA HEAD ----
+    // ---- BIG ADORABLE 2-HEAD-TALL PANDA HEAD (Articulated Follow-Through!) ----
     var headY = -38.8 * u;
+    ctx.save();
+    ctx.translate(pPose.headOffX, headY + pPose.headOffY);
+    ctx.rotate(pPose.headTilt);
+    ctx.translate(0, -headY);
     var earBob = reduced ? 0 : Math.sin(t * 5.4) * 0.85 * u;
 
     // Fluffy panda ears with soft glossy rim
@@ -2701,6 +3190,7 @@
     ctx.fill();
 
     drawChibiMouth(ctx, 1 * u, headY + 8.3 * u, u, state, dark, 'cat');
+    ctx.restore();
   }
 
   // ---- Stage 1 (Easy): Polished Chibi Sea-Slug Moro (ウミウシのモロ) ----
@@ -2761,7 +3251,12 @@
     ctx.fill();
 
     // ---- Big Cute Sea-Slug Head + Glowing Coral Antennae + Scallop Cap ----
+    var mPose = ctx._chibiPose || { headOffX: 0, headOffY: 0, headTilt: 0, attackSwing: 0 };
     var headY = -36.5 * u;
+    ctx.save();
+    ctx.translate(mPose.headOffX, headY + mPose.headOffY);
+    ctx.rotate(mPose.headTilt);
+    ctx.translate(0, -headY);
 
     // Bunny-like bouncing coral antennae with glowing tips!
     ctx.strokeStyle = '#E85D4A';
@@ -2826,12 +3321,16 @@
     });
 
     drawChibiMouth(ctx, 1.5 * u, headY + 7.2 * u, u, state, outline, 'cat');
+    ctx.restore();
   }
 
   // ---- Stage 2: Polished Chibi Hermit-Crab Smith Goro (ヤドカリ鍛冶のゴロ) ----
   function drawChibiGoroBody(ctx, u, state, armRaise, t, reduced) {
     var outline = '#3A1810';
-    var hammerSwing = state === 'attack' ? -1.42 : (armRaise > 0 ? -0.95 : (reduced ? 0 : Math.sin(t * 5.2) * 0.14));
+    var gPose = ctx._chibiPose || { headOffX: 0, headOffY: 0, headTilt: 0, attackSwing: 0 };
+    var hammerSwing = state === 'attack'
+      ? (-0.58 - gPose.attackSwing * 1.24)
+      : (armRaise > 0 ? (-0.95 * armRaise) : (reduced ? 0 : Math.sin(t * 5.2) * 0.14));
 
     // Sturdy crab feet
     ctx.fillStyle = '#BA3B22';
@@ -2927,6 +3426,10 @@
 
     // ---- Big Hermit Crab Head + Striped Glossy Conch Helmet ----
     var headY = -36.8 * u;
+    ctx.save();
+    ctx.translate(gPose.headOffX, headY + gPose.headOffY);
+    ctx.rotate(gPose.headTilt);
+    ctx.translate(0, -headY);
     var faceBase = ctx.createRadialGradient(-4 * u, headY - 4 * u, 2 * u, 0, headY, 18 * u);
     faceBase.addColorStop(0, '#FF9675');
     faceBase.addColorStop(1, '#D85336');
@@ -2999,6 +3502,7 @@
     });
 
     drawChibiMouth(ctx, 2.1 * u, headY + 7.4 * u, u, state, outline, 'grin');
+    ctx.restore();
   }
 
   // ---- Stage 3 (Normal): Polished Chibi Lighthouse Keeper Hakuto (灯台守のハクト) ----
@@ -3046,16 +3550,18 @@
     ctx.closePath();
     ctx.fill();
 
-    // Glowing brass lighthouse lantern in front hand (casts real warm aura!)
-    var lx = 14.5 * u;
-    var ly = -16 * u - armRaise * 6 * u;
-    var lanGlow = ctx.createRadialGradient(lx, ly, 1 * u, lx, ly, 11 * u);
-    lanGlow.addColorStop(0, 'rgba(255, 240, 150, 0.85)');
-    lanGlow.addColorStop(0.5, 'rgba(240, 184, 41, 0.28)');
+    // Glowing brass lighthouse lantern in front hand (casts real warm aura & thrusts forward on attack!)
+    var hPose = ctx._chibiPose || { headOffX: 0, headOffY: 0, headTilt: 0, attackSwing: 0 };
+    var lx = (14.5 + (state === 'attack' ? Math.max(0, hPose.attackSwing) * 3.2 : 0)) * u;
+    var ly = (-16 - armRaise * 6.5 - (state === 'attack' ? Math.max(0, hPose.attackSwing) * 2.5 : 0)) * u;
+    var lanRad = (state === 'attack' && hPose.attackSwing > 0 ? 15 : 11) * u;
+    var lanGlow = ctx.createRadialGradient(lx, ly, 1 * u, lx, ly, lanRad);
+    lanGlow.addColorStop(0, 'rgba(255, 244, 168, 0.92)');
+    lanGlow.addColorStop(0.5, 'rgba(240, 184, 41, 0.34)');
     lanGlow.addColorStop(1, 'rgba(240, 184, 41, 0)');
     ctx.fillStyle = lanGlow;
     ctx.beginPath();
-    ctx.arc(lx, ly, 11 * u, 0, Math.PI * 2);
+    ctx.arc(lx, ly, lanRad, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#FFF5B8';
     ctx.beginPath();
@@ -3069,6 +3575,10 @@
 
     // ---- Big Chibi Head + Fluffy Cloud Beard + Admiral Cap ----
     var headY = -37.2 * u;
+    ctx.save();
+    ctx.translate(hPose.headOffX, headY + hPose.headOffY);
+    ctx.rotate(hPose.headTilt);
+    ctx.translate(0, -headY);
     var skinGrad = ctx.createRadialGradient(-4 * u, headY - 4 * u, 2 * u, 0, headY, 17 * u);
     skinGrad.addColorStop(0, '#FBE0C6');
     skinGrad.addColorStop(0.75, '#EBC09D');
@@ -3140,6 +3650,7 @@
     });
 
     drawChibiMouth(ctx, 1.6 * u, headY + 6.8 * u, u, state, '#5D4B43', 'smile');
+    ctx.restore();
   }
 
   // ---- Stage 4: Polished Chibi Jellyfish Diva Lulu (クラゲ歌姫のルル) ----
@@ -3200,8 +3711,9 @@
     ctx.stroke();
 
     // Mini pearl chime wand in front hand
-    var wx = 15.5 * u;
-    var wy = -21 * u - armRaise * 6 * u;
+    var lPose = ctx._chibiPose || { headOffX: 0, headOffY: 0, headTilt: 0, attackSwing: 0 };
+    var wx = (15.5 + (state === 'attack' ? lPose.attackSwing * 2.8 : 0)) * u;
+    var wy = (-21 - armRaise * 6 - (state === 'attack' ? Math.max(0, lPose.attackSwing) * 2.5 : 0)) * u;
     ctx.strokeStyle = '#F0C869';
     ctx.lineWidth = Math.max(1.2, 1.8 * u);
     ctx.beginPath();
@@ -3219,6 +3731,10 @@
 
     // ---- Big Porcelain Head + Aurora Translucent Jellyfish Bell Veil ----
     var headY = -36.5 * u;
+    ctx.save();
+    ctx.translate(lPose.headOffX, headY + lPose.headOffY);
+    ctx.rotate(lPose.headTilt);
+    ctx.translate(0, -headY);
     var faceGrad = ctx.createRadialGradient(-3 * u, headY - 3 * u, 2 * u, 0, headY + 2 * u, 16 * u);
     faceGrad.addColorStop(0, '#FFFFFF');
     faceGrad.addColorStop(1, '#EFE5FA');
@@ -3299,11 +3815,12 @@
 
     drawChibiMouth(ctx, 1.0 * u, headY + 8.0 * u, u, state, outline, 'smile');
 
-    if (state === 'attack' || state === 'win') {
+    if (state === 'attack' || state === 'win' || state === 'combo') {
       ctx.fillStyle = '#FFE885';
       ctx.font = 'bold ' + Math.round(12 * u) + 'px sans-serif';
       ctx.fillText('♪', 18 * u, headY - 21 * u - Math.abs(sway));
     }
+    ctx.restore();
   }
 
   // ---- Stage 5 (Hard / Boss): Polished Chibi Storm Bird Garan (嵐鳥のガラン) ----
@@ -3357,10 +3874,14 @@
     ctx.closePath();
     ctx.fill();
 
-    // Expressive layered wing flapping dynamically
+    // Expressive layered wing flapping dynamically (flares high on wind-up & slashes down on strike!)
+    var grPose = ctx._chibiPose || { headOffX: 0, headOffY: 0, headTilt: 0, attackSwing: 0 };
     ctx.save();
     ctx.translate(10 * u, -17 * u);
-    ctx.rotate(-0.42 - armRaise * 1.15 + flap);
+    var wingRot = state === 'attack'
+      ? (-0.95 + grPose.attackSwing * 0.82)
+      : (-0.42 - armRaise * 1.15 + flap);
+    ctx.rotate(wingRot);
     var wingGrad = ctx.createLinearGradient(0, -3 * u, 12 * u, 6 * u);
     wingGrad.addColorStop(0, '#5A8FA8');
     wingGrad.addColorStop(1, '#223E52');
@@ -3387,6 +3908,10 @@
 
     // ---- Big Cool Chibi Storm Bird Head + Swept Silver-Blue Crest ----
     var headY = -37.8 * u;
+    ctx.save();
+    ctx.translate(grPose.headOffX, headY + grPose.headOffY);
+    ctx.rotate(grPose.headTilt);
+    ctx.translate(0, -headY);
 
     // Multi-layered spiky storm crest feathers
     var crestGrad = ctx.createLinearGradient(0, headY - 29 * u, 0, headY - 6 * u);
@@ -3469,6 +3994,88 @@
       ctx.lineTo(22 * u, headY + 4 * u);
       ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  function spawnFloorDust(sfx, x, y, dir, count, u, color) {
+    if (sfx.dustPuffs.length > 40) return;
+    for (var i = 0; i < count; i++) {
+      sfx.dustPuffs.push({
+        x: x + (i - (count - 1) * 0.5) * 4.5 * u,
+        y: y - 1 * u,
+        vx: (dir * (0.8 + i * 0.45) + (i % 2 === 0 ? -0.35 : 0.35)) * u,
+        vy: -(0.35 + (i % 3) * 0.25) * u,
+        r: (3.2 + (i % 2) * 1.4) * u,
+        color: color || 'rgba(244, 230, 198, 0.65)',
+        age: 0,
+        duration: 0.36 + (i % 3) * 0.07
+      });
+    }
+  }
+
+  function spawnClashExplosion(sfx, x, y, power, u) {
+    sfx.clashes.push({
+      x: x,
+      y: y,
+      power: Math.max(1, Math.min(3, power || 1)),
+      age: 0,
+      duration: 0.44
+    });
+    if (sfx.sparks.length < 70) {
+      var n = 10 + Math.min(6, (power || 1) * 2);
+      for (var i = 0; i < n; i++) {
+        var ang = (i / n) * Math.PI * 2 + 0.2;
+        var spd = (42 + (i % 3) * 26) * u;
+        sfx.sparks.push({
+          x: x,
+          y: y,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 12 * u,
+          size: (2.2 + (i % 2) * 1.3) * u,
+          color: i % 3 === 0 ? '#FFF7C2' : (i % 3 === 1 ? '#7CF7EF' : '#FFB088'),
+          age: 0,
+          duration: 0.34 + (i % 3) * 0.06
+        });
+      }
+    }
+  }
+
+  function stepStageFx(sfx, dtSec) {
+    var dt = (dtSec > 0 && dtSec < 0.12) ? dtSec : (1 / 60);
+    if (sfx.cameraShake > 0) {
+      sfx.cameraShake = Math.max(0, sfx.cameraShake - dt * 15);
+    }
+
+    var nextDust = [];
+    for (var di = 0; di < sfx.dustPuffs.length; di++) {
+      var dp = sfx.dustPuffs[di];
+      dp.x += dp.vx * (dt * 60) * 0.35;
+      dp.y += dp.vy * (dt * 60) * 0.35;
+      dp.r += dt * 7.5;
+      dp.age += dt;
+      if (dp.age < dp.duration) nextDust.push(dp);
+    }
+    sfx.dustPuffs = nextDust;
+
+    var nextClashes = [];
+    for (var ci = 0; ci < sfx.clashes.length; ci++) {
+      var cl = sfx.clashes[ci];
+      cl.age += dt;
+      if (cl.age < cl.duration) nextClashes.push(cl);
+    }
+    sfx.clashes = nextClashes;
+
+    var nextSparks = [];
+    for (var si = 0; si < sfx.sparks.length; si++) {
+      var sp = sfx.sparks[si];
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      sp.vx *= 0.92;
+      sp.vy = sp.vy * 0.92 + 55 * dt;
+      sp.age += dt;
+      if (sp.age < sp.duration) nextSparks.push(sp);
+    }
+    sfx.sparks = nextSparks;
   }
 
   // Draw the live center Puzzle-Fighter-style chibi arena (Supports all 6 characters + stage themes!)
@@ -3485,7 +4092,7 @@
     var reduced = prefersReducedMotion();
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
     var cssW = canvas.clientWidth || canvas.width || 210;
-    var cssH = canvas.clientHeight || canvas.height || 112;
+    var cssH = canvas.clientHeight || canvas.height || 136;
     if (cssW <= 0 || cssH <= 0) return;
 
     var targetW = Math.round(cssW * dpr);
@@ -3495,13 +4102,82 @@
       canvas.height = targetH;
     }
 
-    var ctx = canvas.getContext('2d');
-    ctx.save();
-    ctx.scale(dpr, dpr);
+    var sfx = getStageFx(canvas);
+    var dtSec = sfx.lastTimeSec > 0 ? Math.max(0, Math.min(0.1, (timeSec || 0) - sfx.lastTimeSec)) : (1 / 60);
+    sfx.lastTimeSec = timeSec || 0;
+    stepStageFx(sfx, dtSec);
 
     var b0 = match.boards[0];
     var b1 = match.boards[1];
     var anyPinch = Core.isBoardPinch(b0) || Core.isBoardPinch(b1);
+
+    var isWideStrip = (cssW / Math.max(1, cssH)) >= 4.0;
+    var unit = isWideStrip
+      ? Math.min(cssW / 270, cssH / 86)
+      : Math.min(cssW / 188, cssH / 96);
+    var floorY = isWideStrip ? (cssH * 0.82) : (cssH * 0.79);
+    var footY = isWideStrip ? (cssH * 0.92) : (floorY + 7 * unit);
+    var edgeInset = Math.max(26, cssH * 0.50);
+    var p1X = isWideStrip ? edgeInset : (cssW * 0.24);
+    var p2X = isWideStrip ? (cssW - edgeInset) : (cssW * 0.76);
+    var midStageX = (p1X + p2X) * 0.5;
+    var orbBaseY = footY - (isWideStrip ? 22 : 28) * unit;
+
+    // Detect combat state transitions & spawn choreographed stage FX!
+    if (!reduced) {
+      var dustCol = theme === 'moonlight' ? 'rgba(182, 198, 232, 0.58)' : 'rgba(244, 228, 192, 0.65)';
+      if (b0.attackAnimTimer > sfx.prevAtk0 + 4) {
+        spawnFloorDust(sfx, p1X - 4 * unit, footY, -1, 3, unit, dustCol);
+        if ((b0.attackStrength || 1) >= 2) sfx.cameraShake = Math.max(sfx.cameraShake, isWideStrip ? 1.4 : 2.3);
+      }
+      if (b1.attackAnimTimer > sfx.prevAtk1 + 4) {
+        spawnFloorDust(sfx, p2X + 4 * unit, footY, 1, 3, unit, dustCol);
+        if ((b1.attackStrength || 1) >= 2) sfx.cameraShake = Math.max(sfx.cameraShake, isWideStrip ? 1.4 : 2.3);
+      }
+      if (b0.damageTimer > sfx.prevDmg0 + 6) {
+        spawnFloorDust(sfx, p1X, footY, -1.3, 4, unit, dustCol);
+        sfx.cameraShake = Math.max(sfx.cameraShake, (isWideStrip ? 1.8 : 2.6) + (b0.damageStrength || 1) * 0.55);
+      }
+      if (b1.damageTimer > sfx.prevDmg1 + 6) {
+        spawnFloorDust(sfx, p2X, footY, 1.3, 4, unit, dustCol);
+        sfx.cameraShake = Math.max(sfx.cameraShake, (isWideStrip ? 1.8 : 2.6) + (b1.damageStrength || 1) * 0.55);
+      }
+      var p0CounterTriggered = (b0.counterAnimTimer || 0) > sfx.prevCnt0 + 4 ||
+        (sfx.prevIn0 > b0.incomingAttack && b0.damageTimer <= sfx.prevDmg0);
+      var p1CounterTriggered = (b1.counterAnimTimer || 0) > sfx.prevCnt1 + 4 ||
+        (sfx.prevIn1 > b1.incomingAttack && b1.damageTimer <= sfx.prevDmg1);
+      if (p0CounterTriggered || p1CounterTriggered) {
+        var clashX = midStageX;
+        if (p0CounterTriggered && !p1CounterTriggered) {
+          clashX = p1X + (p2X - p1X) * 0.36;
+        } else if (p1CounterTriggered && !p0CounterTriggered) {
+          clashX = p1X + (p2X - p1X) * 0.64;
+        }
+        spawnClashExplosion(sfx, clashX, orbBaseY - 6 * unit, 2, unit);
+        sfx.cameraShake = Math.max(sfx.cameraShake, isWideStrip ? 1.6 : 2.5);
+      }
+    }
+    sfx.prevAtk0 = b0.attackAnimTimer || 0;
+    sfx.prevAtk1 = b1.attackAnimTimer || 0;
+    sfx.prevDmg0 = b0.damageTimer || 0;
+    sfx.prevDmg1 = b1.damageTimer || 0;
+    sfx.prevCnt0 = b0.counterAnimTimer || 0;
+    sfx.prevCnt1 = b1.counterAnimTimer || 0;
+    sfx.prevIn0 = b0.incomingAttack || 0;
+    sfx.prevIn1 = b1.incomingAttack || 0;
+
+    var ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    // Clip to rounded stage frame so camera shake & aerial effects stay crisp inside borders
+    ctx.save();
+    ctx.beginPath();
+    roundedRectPath(ctx, 0, 0, cssW, cssH, isWideStrip ? 10 : 12);
+    ctx.clip();
+
+    var camX = (!reduced && sfx.cameraShake > 0.05) ? Math.sin((timeSec || 0) * 58) * sfx.cameraShake : 0;
+    var camY = (!reduced && sfx.cameraShake > 0.05) ? Math.cos((timeSec || 0) * 47) * sfx.cameraShake * 0.6 : 0;
 
     // Theme-specific sky & horizon palette
     var skyGrad = ctx.createLinearGradient(0, 0, 0, cssH);
@@ -3535,41 +4211,86 @@
       skyGrad.addColorStop(1, '#4C3D2E');
     }
     ctx.fillStyle = skyGrad;
-    ctx.beginPath();
-    roundedRectPath(ctx, 0, 0, cssW, cssH, 12);
-    ctx.fill();
+    ctx.fillRect(-4, -4, cssW + 8, cssH + 8);
 
-    // Subtle atmospheric accent (moon / embers / lightning / dawn sun)
-    var floorY = cssH * 0.78;
+    ctx.save();
+    ctx.translate(camX, camY);
+
+    // Subtle atmospheric accent (moon / lighthouse sweep / embers / lightning / dawn sun)
     if (!anyPinch) {
       if (theme === 'moonlight') {
-        ctx.fillStyle = 'rgba(255, 246, 198, 0.85)';
+        ctx.fillStyle = 'rgba(255, 246, 198, 0.88)';
         ctx.beginPath();
-        ctx.arc(cssW * 0.5, cssH * 0.25, Math.min(cssW, cssH) * 0.11, 0, Math.PI * 2);
+        ctx.arc(cssW * 0.5, cssH * 0.24, Math.min(cssW, cssH) * 0.105, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (theme === 'lighthouse' && !reduced) {
+        var sweepX = cssW * (0.5 + 0.42 * Math.sin((timeSec || 0) * 1.1));
+        var beamG = ctx.createLinearGradient(cssW * 0.5, 4, sweepX, floorY);
+        beamG.addColorStop(0, 'rgba(255, 244, 178, 0.28)');
+        beamG.addColorStop(1, 'rgba(255, 244, 178, 0)');
+        ctx.fillStyle = beamG;
+        ctx.beginPath();
+        ctx.moveTo(cssW * 0.5, 2);
+        ctx.lineTo(sweepX - 24, floorY);
+        ctx.lineTo(sweepX + 24, floorY);
+        ctx.closePath();
         ctx.fill();
       } else if (theme === 'dawn' || theme === 'forge') {
-        var sunGrad = ctx.createRadialGradient(cssW * 0.5, floorY - 6, 2, cssW * 0.5, floorY - 6, cssW * 0.34);
-        sunGrad.addColorStop(0, theme === 'forge' ? 'rgba(255, 160, 82, 0.42)' : 'rgba(255, 226, 148, 0.36)');
+        var sunGrad = ctx.createRadialGradient(cssW * 0.5, floorY - 6, 2, cssW * 0.5, floorY - 6, cssW * 0.36);
+        sunGrad.addColorStop(0, theme === 'forge' ? 'rgba(255, 160, 82, 0.44)' : 'rgba(255, 226, 148, 0.38)');
         sunGrad.addColorStop(1, 'rgba(255, 180, 90, 0)');
         ctx.fillStyle = sunGrad;
         ctx.fillRect(0, 0, cssW, floorY);
-      } else if (theme === 'storm' && !reduced && Math.sin(timeSec * 3.7) > 0.94) {
-        ctx.fillStyle = 'rgba(215, 240, 255, 0.24)';
+      } else if (theme === 'storm' && !reduced && Math.sin((timeSec || 0) * 3.7) > 0.93) {
+        ctx.fillStyle = 'rgba(215, 240, 255, 0.25)';
         ctx.fillRect(0, 0, cssW, floorY);
       }
     }
 
-    // Subtle sea horizon shimmer & sandy beach deck floor
-    ctx.fillStyle = anyPinch ? 'rgba(232, 90, 79, 0.18)' : 'rgba(111, 211, 206, 0.16)';
-    ctx.fillRect(0, floorY - 10, cssW, 10);
+    // Theme ambient motes (embers / firefly bubbles / storm wind streaks)
+    if (!reduced && !isWideStrip) {
+      for (var mi = 0; mi < 5; mi++) {
+        var mx = ((mi * 47.3 + (timeSec || 0) * (theme === 'storm' ? -55 : 12) + Math.sin((timeSec || 0) * 1.6 + mi) * 9) % cssW + cssW) % cssW;
+        var my = ((floorY - 6 - (((timeSec || 0) * (10 + mi * 3) + mi * 19) % Math.max(16, floorY - 12))));
+        if (theme === 'storm') {
+          ctx.strokeStyle = 'rgba(186, 232, 255, 0.22)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(mx, my);
+          ctx.lineTo(mx - 10, my + 5);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = theme === 'forge'
+            ? 'rgba(255, 168, 92, 0.55)'
+            : (theme === 'moonlight' ? 'rgba(180, 248, 255, 0.48)' : 'rgba(255, 244, 196, 0.38)');
+          ctx.beginPath();
+          ctx.arc(mx, my, 1.3 + (mi % 2) * 0.7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // Rolling animated sea horizon waves & sandy beach deck floor
+    ctx.fillStyle = anyPinch ? 'rgba(232, 90, 79, 0.20)' : 'rgba(111, 211, 206, 0.18)';
+    ctx.beginPath();
+    ctx.moveTo(0, floorY);
+    var waveSteps = 10;
+    for (var ws = 0; ws <= waveSteps; ws++) {
+      var wxp = (ws / waveSteps) * cssW;
+      var wyp = floorY - 9 + (reduced ? 0 : Math.sin((timeSec || 0) * 3.2 + ws * 0.85) * 1.8);
+      ctx.lineTo(wxp, wyp);
+    }
+    ctx.lineTo(cssW, floorY);
+    ctx.closePath();
+    ctx.fill();
 
     var floorGrad = ctx.createLinearGradient(0, floorY, 0, cssH);
     floorGrad.addColorStop(0, theme === 'moonlight' ? '#7D8AA8' : '#CBB794');
     floorGrad.addColorStop(1, theme === 'moonlight' ? '#49526C' : '#8C7454');
     ctx.fillStyle = floorGrad;
-    ctx.fillRect(0, floorY, cssW, cssH - floorY);
+    ctx.fillRect(-4, floorY, cssW + 8, cssH - floorY + 6);
 
-    ctx.strokeStyle = 'rgba(255, 244, 216, 0.4)';
+    ctx.strokeStyle = 'rgba(255, 244, 216, 0.45)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(0, floorY);
@@ -3581,7 +4302,13 @@
       if (isLose) return 'lose';
       if (board.damageTimer > 0) return 'damage';
       if (board.attackAnimTimer > 0) return 'attack';
+      if ((board.counterAnimTimer || 0) > 0) return 'counter';
       if (Core.isBoardPinch(board)) return 'pinch';
+      if (board.tideTimer > 0) return 'tide';
+      if ((board.cheerAnimTimer || 0) > 0 || board.chainCount >= 2 ||
+          (board.matchGroups && board.matchGroups.length > 0)) {
+        return 'combo';
+      }
       return 'idle';
     }
 
@@ -3593,44 +4320,105 @@
     var s0 = resolveAnimState(b0, p1Win, p1Lose);
     var s1 = resolveAnimState(b1, p1Lose, p1Win);
 
-    var isWideStrip = (cssW / Math.max(1, cssH)) >= 4.0;
-    var unit = isWideStrip
-      ? Math.min(cssW / 240, cssH / 64)
-      : Math.min(cssW / 185, cssH / 84);
-    var footY = isWideStrip ? (floorY + 6 * unit) : (floorY + 7 * unit);
-    var edgeInset = Math.max(26, cssH * 0.50);
-    var p1X = isWideStrip ? edgeInset : (cssW * 0.25);
-    var p2X = isWideStrip ? (cssW - edgeInset) : (cssW * 0.75);
-
-    if (b1.incomingAttack > 0) {
-      var p12 = 1 - (b1.incomingTimer / CONFIG.ATTACK_WARNING_TICKS);
-      drawAttackOrb(ctx, p1X, p2X, footY - 26 * unit, p12, '#6FD3CE', '#FFF5B8', unit);
-    }
-    if (b0.incomingAttack > 0) {
-      var p21 = 1 - (b0.incomingTimer / CONFIG.ATTACK_WARNING_TICKS);
-      drawAttackOrb(ctx, p2X, p1X, footY - 26 * unit, p21, '#FF6B5A', '#FFE37A', unit);
+    // Floor dust puffs behind fighters
+    for (var dpi = 0; dpi < sfx.dustPuffs.length; dpi++) {
+      var dp = sfx.dustPuffs[dpi];
+      var dpAlpha = Math.max(0, 1 - dp.age / dp.duration);
+      ctx.save();
+      ctx.globalAlpha = dpAlpha * 0.72;
+      ctx.fillStyle = dp.color;
+      ctx.beginPath();
+      ctx.arc(dp.x, dp.y, dp.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
 
+    var p1Char = CONFIG.getCharacter ? CONFIG.getCharacter(p1CharId) : null;
+    var p2Char = CONFIG.getCharacter ? CONFIG.getCharacter(p2CharId) : null;
+    var p1Pal = (p1Char && p1Char.garbagePalette) || { base: '#6FD3CE', light: '#C7FFF7', mark: '#FFF5B8' };
+    var p2Pal = (p2Char && p2Char.garbagePalette) || { base: '#FF6B5A', light: '#FFC2B8', mark: '#FFE37A' };
+
+    // Draw fighters first, then soaring attack comets & mid-air clash explosions in foreground!
     drawChibiFighter(ctx, p1CharId, p1X, footY, unit, 1, {
       state: s0,
       timeSec: timeSec,
       attackTimer: b0.attackAnimTimer,
+      attackStrength: b0.attackStrength || 1,
       damageTimer: b0.damageTimer,
+      damageStrength: b0.damageStrength || 1,
+      counterTimer: b0.counterAnimTimer || 0,
+      chainCount: b0.chainCount || 0,
+      tideActive: b0.tideTimer > 0,
+      isWideStrip: isWideStrip,
       reduced: reduced
     });
 
     drawChibiFighter(ctx, p2CharId, p2X, footY, unit, -1, {
       state: s1,
-      timeSec: timeSec + 0.4,
+      timeSec: (timeSec || 0) + 0.4,
       attackTimer: b1.attackAnimTimer,
+      attackStrength: b1.attackStrength || 1,
       damageTimer: b1.damageTimer,
+      damageStrength: b1.damageStrength || 1,
+      counterTimer: b1.counterAnimTimer || 0,
+      chainCount: b1.chainCount || 0,
+      tideActive: b1.tideTimer > 0,
+      isWideStrip: isWideStrip,
       reduced: reduced
     });
 
-    ctx.strokeStyle = anyPinch ? 'rgba(232, 90, 79, 0.75)' : 'rgba(233, 220, 195, 0.32)';
+    if (b1.incomingAttack > 0) {
+      var p12 = 1 - (b1.incomingTimer / CONFIG.ATTACK_WARNING_TICKS);
+      drawAttackProjectile(ctx, p1X + 10 * unit, p2X - 10 * unit, orbBaseY, p12, p1Pal, b1.incomingAttack, unit, timeSec, isWideStrip, reduced);
+    }
+    if (b0.incomingAttack > 0) {
+      var p21 = 1 - (b0.incomingTimer / CONFIG.ATTACK_WARNING_TICKS);
+      drawAttackProjectile(ctx, p2X - 10 * unit, p1X + 10 * unit, orbBaseY, p21, p2Pal, b0.incomingAttack, unit, timeSec, isWideStrip, reduced);
+    }
+
+    // Mid-stage Offset Clash ("相殺!!") bursts & jewel sparks!
+    for (var cli = 0; cli < sfx.clashes.length; cli++) {
+      var cl = sfx.clashes[cli];
+      var clP = cl.age / cl.duration;
+      var clE = easeOutCubic(clP);
+      var clAlpha = Math.max(0, 1 - clP);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = clAlpha * 0.92;
+      ctx.strokeStyle = '#7CF7EF';
+      ctx.lineWidth = Math.max(1.6, (3.6 - clE * 2.4) * unit);
+      ctx.beginPath();
+      ctx.arc(cl.x, cl.y, (6 + clE * 24) * unit, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#FFE37A';
+      ctx.lineWidth = Math.max(1.2, (2.6 - clE * 1.8) * unit);
+      ctx.beginPath();
+      ctx.arc(cl.x, cl.y, (3 + clE * 15) * unit, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (clP < 0.65) {
+        drawStar(ctx, cl.x, cl.y, (13 * (1 - clP / 0.65) + 4) * unit, '#FFFFFF');
+      }
+      ctx.restore();
+    }
+
+    for (var spi = 0; spi < sfx.sparks.length; spi++) {
+      var spk = sfx.sparks[spi];
+      var spAlpha = Math.max(0, 1 - spk.age / spk.duration);
+      ctx.save();
+      ctx.globalAlpha = spAlpha;
+      drawStar(ctx, spk.x, spk.y, spk.size * (1 - spk.age / spk.duration * 0.5), spk.color);
+      ctx.restore();
+    }
+
+    ctx.restore(); // end camera shake translate
+    ctx.restore(); // end stage clip
+
+    ctx.strokeStyle = anyPinch ? 'rgba(232, 90, 79, 0.78)' : 'rgba(233, 220, 195, 0.34)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    roundedRectPath(ctx, 0.75, 0.75, cssW - 1.5, cssH - 1.5, 11);
+    roundedRectPath(ctx, 0.75, 0.75, cssW - 1.5, cssH - 1.5, isWideStrip ? 9.5 : 11);
     ctx.stroke();
 
     ctx.restore();
@@ -3792,30 +4580,104 @@
     ctx.restore();
   }
 
-  function drawAttackOrb(ctx, fromX, toX, baseY, progress, color, coreColor, u) {
-    var clamped = Math.max(0.05, Math.min(0.95, progress));
-    var x = fromX + (toX - fromX) * clamped;
-    var arcY = baseY - Math.sin(clamped * Math.PI) * 18 * u;
+  function drawAttackProjectile(ctx, fromX, toX, baseY, progress, pal, attackVal, u, timeSec, isWideStrip, reduced) {
+    var clamped = Math.max(0.03, Math.min(0.97, progress));
+    // Smooth S-curve acceleration with punchy launch & homing dive
+    var eased = clamped < 0.5
+      ? (2 * clamped * clamped)
+      : (1 - Math.pow(-2 * clamped + 2, 2) * 0.5);
+    var tier = attackVal >= 4 ? 3 : (attackVal >= 2 ? 2 : 1);
+    var arcHeight = (isWideStrip ? (8 + tier * 1.8) : (16 + tier * 4.5)) * u;
+
+    function posAt(p) {
+      var ep = p < 0.5 ? (2 * p * p) : (1 - Math.pow(-2 * p + 2, 2) * 0.5);
+      return {
+        x: fromX + (toX - fromX) * ep,
+        y: baseY - Math.sin(ep * Math.PI) * arcHeight
+      };
+    }
+
+    var head = posAt(clamped);
+    var color = (pal && pal.base) || '#6FD3CE';
+    var lightColor = (pal && pal.light) || '#C7FFF7';
+    var coreColor = (pal && pal.mark) || '#FFF5B8';
+    var rad = (8.5 + tier * 2.6) * u;
 
     ctx.save();
-    var grad = ctx.createRadialGradient(x, arcY, 1 * u, x, arcY, 11 * u);
-    grad.addColorStop(0, coreColor);
-    grad.addColorStop(0.45, color);
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Curved glowing comet tail ribbon along trajectory
+    if (!reduced) {
+      var tailSpan = 0.20 + tier * 0.04;
+      var segs = 6;
+      for (var s = 0; s < segs; s++) {
+        var pA = Math.max(0.01, clamped - (s / segs) * tailSpan);
+        var pB = Math.max(0.01, clamped - ((s + 1) / segs) * tailSpan);
+        if (pA <= pB) continue;
+        var ptA = posAt(pA);
+        var ptB = posAt(pB);
+        var frac = 1 - s / segs;
+        ctx.strokeStyle = s < 2 ? lightColor : color;
+        ctx.globalAlpha = frac * 0.62;
+        ctx.lineWidth = Math.max(1.2, rad * 0.72 * frac);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(ptA.x, ptA.y);
+        ctx.lineTo(ptB.x, ptB.y);
+        ctx.stroke();
+      }
+    }
+
+    // Outer radiant aura halo
+    ctx.globalAlpha = 0.95;
+    var grad = ctx.createRadialGradient(head.x, head.y, 1 * u, head.x, head.y, rad * 1.35);
+    grad.addColorStop(0, '#FFFFFF');
+    grad.addColorStop(0.32, coreColor);
+    grad.addColorStop(0.65, color);
     grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(x, arcY, 11 * u, 0, Math.PI * 2);
+    ctx.arc(head.x, head.y, rad * 1.35, 0, Math.PI * 2);
     ctx.fill();
 
-    // Crisp diamond core
+    // Spinning energy ring for tier 2+ attacks (5-clear / 2+ chain)
+    if (tier >= 2) {
+      var spin = reduced ? 0.4 : (timeSec || 0) * 9;
+      ctx.strokeStyle = lightColor;
+      ctx.lineWidth = Math.max(1.1, 1.7 * u);
+      ctx.beginPath();
+      ctx.ellipse(head.x, head.y, rad * 0.96, rad * 0.46, spin, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Orbiting mini-gem satellites for tier 3 super attacks (3+ chain / 6+ clear!)
+    if (tier >= 3 && !reduced) {
+      var satCount = Math.min(3, 1 + Math.floor(attackVal / 3));
+      for (var oi = 0; oi < satCount; oi++) {
+        var oAng = ((timeSec || 0) * 10) + (oi / satCount) * Math.PI * 2;
+        var ox = head.x + Math.cos(oAng) * rad * 1.05;
+        var oy = head.y + Math.sin(oAng) * rad * 0.65;
+        drawStar(ctx, ox, oy, 3.0 * u, coreColor);
+      }
+    }
+
+    // Crisp rotating faceted diamond shiodama core
+    ctx.restore();
+    ctx.save();
+    ctx.translate(head.x, head.y);
+    ctx.rotate(reduced ? 0 : (timeSec || 0) * 7.5);
+    var coreR = (4.2 + tier * 1.15) * u;
     ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = lightColor;
+    ctx.lineWidth = Math.max(1.0, 1.4 * u);
     ctx.beginPath();
-    ctx.moveTo(x, arcY - 4.5 * u);
-    ctx.lineTo(x + 4.5 * u, arcY);
-    ctx.lineTo(x, arcY + 4.5 * u);
-    ctx.lineTo(x - 4.5 * u, arcY);
+    ctx.moveTo(0, -coreR);
+    ctx.lineTo(coreR * 0.85, 0);
+    ctx.lineTo(0, coreR);
+    ctx.lineTo(-coreR * 0.85, 0);
     ctx.closePath();
     ctx.fill();
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -3870,6 +4732,460 @@
     ctx.restore();
   }
 
+  // =========================================================================
+  // Special Move Cut-In Overlay (2連鎖・3連鎖・4連鎖+ 斜め帯＋キャラアップ＋技名)
+  // =========================================================================
+
+  var cutInMap = new WeakMap();
+  var CUTIN_ENTER = 0.14;
+  var CUTIN_HOLD_LV2 = 0.90;
+  var CUTIN_HOLD_LV3 = 1.30;
+  var CUTIN_EXIT = 0.18;
+
+  function getCutInState(canvas) {
+    var st = cutInMap.get(canvas);
+    if (!st) {
+      st = { items: [null, null], wasActive: false };
+      cutInMap.set(canvas, st);
+    }
+    return st;
+  }
+
+  function triggerCutIn(canvas, side, charId, chainLevel) {
+    if (!canvas) return;
+    var s = side === 1 ? 1 : 0;
+    var lv = Math.max(2, Math.floor(chainLevel || 2));
+    var st = getCutInState(canvas);
+    var cur = st.items[s];
+    if (cur && cur.phase !== 'exit') {
+      cur.level = Math.max(cur.level, lv);
+      cur.charId = charId || cur.charId;
+      cur.holdUntil = cur.age + (cur.level >= 3 ? CUTIN_HOLD_LV3 : CUTIN_HOLD_LV2);
+      cur.textAge = 0;
+      cur.upgradeFlash = 0;
+    } else {
+      var hold = lv >= 3 ? CUTIN_HOLD_LV3 : CUTIN_HOLD_LV2;
+      st.items[s] = {
+        side: s,
+        charId: charId || (s === 0 ? 'nagi' : 'easy'),
+        level: lv,
+        age: 0,
+        textAge: 0,
+        upgradeFlash: 99,
+        dispThick: lv >= 3 ? 1.0 : 0.8,
+        holdUntil: CUTIN_ENTER + hold,
+        phase: 'enter'
+      };
+    }
+  }
+
+  function clearCutIns(canvas) {
+    if (!canvas) return;
+    var st = getCutInState(canvas);
+    st.items = [null, null];
+    st.wasActive = false;
+    var ctx = canvas.getContext('2d');
+    if (ctx && canvas.width > 0 && canvas.height > 0) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+
+  function drawChibiCloseup(ctx, charId, headCx, headCy, u, facing, t, reduced) {
+    var prev = ctx._chibiPose;
+    ctx._chibiPose = {
+      headOffX: 0,
+      headOffY: 0,
+      headTilt: facing * 0.05,
+      attackSwing: 1,
+      attackPhase: 0.5,
+      attackStrength: 3,
+      blink: 0
+    };
+    ctx.save();
+    ctx.translate(headCx, headCy + 38 * u);
+    ctx.scale(facing, 1);
+    if (charId === 'nagi') {
+      drawChibiPandaBody(ctx, u, 'attack', 1, t, reduced);
+    } else if (charId === 'easy' || charId === 'moro') {
+      drawChibiMoroBody(ctx, u, 'attack', 1, t, reduced);
+    } else if (charId === 'goro') {
+      drawChibiGoroBody(ctx, u, 'attack', 1, t, reduced);
+    } else if (charId === 'normal' || charId === 'hakuto') {
+      drawChibiHakutoBody(ctx, u, 'attack', 1, t, reduced);
+    } else if (charId === 'lulu') {
+      drawChibiLuluBody(ctx, u, 'attack', 1, t, reduced);
+    } else {
+      drawChibiGaranBody(ctx, u, 'attack', 1, t, reduced);
+    }
+    ctx.restore();
+    ctx._chibiPose = prev;
+  }
+
+  // Clockwise parallelogram path helper (used for band fill, borders, and union clip)
+  function traceBandParallelogram(ctx, x0, x1, top, bot, skew, dir) {
+    var sTop = dir > 0 ? skew : 0;
+    var sBot = dir > 0 ? 0 : skew;
+    ctx.moveTo(x0 + sTop, top);
+    ctx.lineTo(x1 + sTop, top);
+    ctx.lineTo(x1 + sBot, bot);
+    ctx.lineTo(x0 + sBot, bot);
+    ctx.closePath();
+  }
+
+  function drawCutIns(canvas, opts) {
+    if (!canvas) return;
+    opts = opts || {};
+    var st = getCutInState(canvas);
+    var hasAny = Boolean(st.items[0] || st.items[1]);
+    if (!hasAny) {
+      if (st.wasActive) {
+        var clearCtx = canvas.getContext('2d');
+        if (clearCtx && canvas.width > 0 && canvas.height > 0) {
+          clearCtx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+        st.wasActive = false;
+      }
+      return;
+    }
+
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var cssW = canvas.clientWidth || canvas.width || 0;
+    var cssH = canvas.clientHeight || canvas.height || 0;
+    if (cssW <= 0 || cssH <= 0) return;
+
+    var targetW = Math.round(cssW * dpr);
+    var targetH = Math.round(cssH * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    var ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    var reduced = prefersReducedMotion();
+    var timeSec = opts.timeSec || 0;
+    var dt = (opts.dtSec > 0 && opts.dtSec < 0.1) ? opts.dtSec : (opts.dtSec >= 0.1 ? 0.1 : (1 / 60));
+    var isMobile = Boolean(opts.isMobile);
+    var rects = opts.rects || [];
+    var stillActive = false;
+
+    for (var s = 0; s < 2; s++) {
+      var item = st.items[s];
+      if (!item) continue;
+
+      item.age += dt;
+      item.textAge += dt;
+      item.upgradeFlash += dt;
+
+      if (item.age < CUTIN_ENTER) {
+        item.phase = 'enter';
+      } else if (item.age < item.holdUntil) {
+        item.phase = 'hold';
+      } else if (item.age < item.holdUntil + CUTIN_EXIT) {
+        item.phase = 'exit';
+      } else {
+        st.items[s] = null;
+        continue;
+      }
+      stillActive = true;
+
+      var targetThick = item.level >= 3 ? 1.0 : 0.8;
+      item.dispThick += (targetThick - item.dispThick) * (1 - Math.exp(-dt * 18));
+
+      var r = (isMobile ? rects[0] : rects[s]) || { x: s === 0 ? 0 : cssW * 0.5, y: 0, w: cssW * 0.5, h: cssH };
+      var dir = s === 0 ? 1 : -1;
+      var facing = dir;
+
+      var bandH;
+      var bandCy;
+      var bandX0;
+      var bandX1;
+      var baseAlpha = 1.0;
+
+      if (isMobile) {
+        var mobBase = Math.min(120, r.h * 0.26) * item.dispThick;
+        if (s === 0) {
+          bandH = mobBase;
+          bandCy = r.y + r.h * 0.26;
+          baseAlpha = 1.0;
+        } else {
+          bandH = mobBase * 0.7;
+          bandCy = r.y + r.h * 0.12;
+          baseAlpha = 0.92;
+        }
+        bandX0 = -4;
+        bandX1 = cssW + 4;
+      } else {
+        bandH = Math.min(140, r.h * 0.30) * item.dispThick;
+        bandCy = r.y + r.h * 0.30;
+        if (s === 0) {
+          bandX0 = r.x - 8;
+          bandX1 = cssW * 0.5 + 40;
+        } else {
+          bandX0 = cssW * 0.5 - 40;
+          bandX1 = r.x + r.w + 8;
+        }
+      }
+
+      var bandW = Math.max(120, bandX1 - bandX0);
+      var bandTop = bandCy - bandH * 0.5;
+      var bandBot = bandCy + bandH * 0.5;
+      var skew = Math.tan(12 * Math.PI / 180) * bandH;
+      // Keep slanted edges centered on intended horizontal span
+      var drawX0 = bandX0 - skew * 0.5;
+      var drawX1 = bandX1 - skew * 0.5;
+
+      var tx = 0;
+      var alpha = 1.0;
+      var visFrac = 1.0;
+      if (item.phase === 'enter') {
+        var ep = Math.min(1, item.age / CUTIN_ENTER);
+        visFrac = easeOutCubic(ep);
+        if (reduced) {
+          alpha = ep;
+        } else {
+          tx = -dir * (bandW * 0.95) * (1 - visFrac);
+          alpha = Math.min(1, ep * 1.45);
+        }
+      } else if (item.phase === 'exit') {
+        var xp = Math.min(1, (item.age - item.holdUntil) / CUTIN_EXIT);
+        visFrac = 1 - xp;
+        if (reduced) {
+          alpha = 1 - xp;
+        } else {
+          tx = dir * (bandW * 0.8) * (xp * xp);
+          alpha = Math.max(0, 1 - xp);
+        }
+      }
+      alpha *= baseAlpha;
+
+      var ch = CONFIG.getCharacter ? CONFIG.getCharacter(item.charId) : null;
+      var accent = (ch && ch.accent) || '#E85D4A';
+      var moves = (ch && ch.specialMoves) || { lv2: 'ひっさつわざ！', lv3: 'ちょうひっさつ！！' };
+      var moveName = item.level >= 3 ? moves.lv3 : moves.lv2;
+
+      var borderColor = item.level >= 4
+        ? ('hsl(' + Math.round((timeSec * 240) % 360) + ', 90%, 65%)')
+        : (item.level >= 3 ? '#FFE37A' : '#FFFFFF');
+
+      // 1. Lv3+: Darken the chaining player's board slightly for dramatic focus
+      if (item.level >= 3 && r.w > 0 && r.h > 0) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(0, 0, 0, ' + (0.28 * visFrac * baseAlpha).toFixed(3) + ')';
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(tx, 0);
+
+      // Soft outer glow shadow beneath band
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+      ctx.beginPath();
+      traceBandParallelogram(ctx, drawX0, drawX1, bandTop + 4, bandBot + 6, skew, dir);
+      ctx.fill();
+      ctx.restore();
+
+      // 2. Diagonal parallelogram band gradient
+      var bandGrad = ctx.createLinearGradient(
+        dir > 0 ? drawX0 : drawX1,
+        bandCy,
+        dir > 0 ? drawX1 : drawX0,
+        bandCy
+      );
+      bandGrad.addColorStop(0, accent);
+      bandGrad.addColorStop(0.56, accent);
+      bandGrad.addColorStop(1, '#0B1820');
+
+      ctx.save();
+      ctx.beginPath();
+      traceBandParallelogram(ctx, drawX0, drawX1, bandTop, bandBot, skew, dir);
+      ctx.fillStyle = bandGrad;
+      ctx.fill();
+      ctx.clip();
+
+      // Deep inner vignette strip at bottom for crisp typography & depth
+      var sheenGrad = ctx.createLinearGradient(0, bandTop, 0, bandBot);
+      sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0.24)');
+      sheenGrad.addColorStop(0.32, 'rgba(255, 255, 255, 0.0)');
+      sheenGrad.addColorStop(0.75, 'rgba(8, 16, 24, 0.16)');
+      sheenGrad.addColorStop(1, 'rgba(8, 16, 24, 0.46)');
+      ctx.fillStyle = sheenGrad;
+      ctx.fillRect(drawX0 - skew, bandTop, bandW + skew * 2, bandH);
+
+      // 3. Speed lines (14 deterministic horizontal streaks flowing opposite to entrance)
+      if (!reduced) {
+        for (var li = 0; li < 14; li++) {
+          var lFrac = (li + 0.5) / 14;
+          var ly = bandTop + lFrac * bandH;
+          var lLen = bandW * (0.16 + ((li * 37) % 10) * 0.032);
+          var lSpeed = 420 + (li % 5) * 145;
+          var rawTravel = ((timeSec * lSpeed + li * 83) % (bandW + lLen + skew * 2));
+          var lx = dir > 0
+            ? (drawX1 + skew - rawTravel)
+            : (drawX0 - skew + rawTravel - lLen);
+          var lAlpha = (li % 3 === 0) ? 0.38 : 0.20;
+          ctx.fillStyle = (item.level >= 3 && li % 4 === 0)
+            ? ('rgba(255, 240, 160, ' + lAlpha + ')')
+            : ('rgba(255, 255, 255, ' + lAlpha + ')');
+          ctx.fillRect(lx, ly, lLen, (li % 3 === 0) ? 2.4 : 1.3);
+        }
+      }
+
+      // Upper/lower crisp 3px accent borders (inside clip so edges stay razor sharp)
+      ctx.fillStyle = borderColor;
+      ctx.fillRect(drawX0 - skew, bandTop, bandW + skew * 2, 3);
+      ctx.fillRect(drawX0 - skew, bandBot - 3, bandW + skew * 2, 3);
+      ctx.restore();
+
+      // 4. Close-up Character Bust breaking out above the top edge of the band!
+      var u = bandH / 30;
+      var charRaw = reduced ? 1 : Math.max(0, Math.min(1, (item.age - 0.08) / 0.18));
+      var charScale = reduced ? 1 : (1.12 - 0.12 * easeOutBack(charRaw));
+      var charSlide = reduced ? 0 : -dir * 44 * (1 - easeOutCubic(charRaw));
+      var charVisAlpha = reduced ? 1 : (item.age < 0.08 ? 0 : Math.min(1, (item.age - 0.08) / 0.07));
+      var charAnchorX = dir > 0
+        ? (drawX0 + skew * 0.5 + Math.min(bandW * 0.22, bandH * 0.80))
+        : (drawX1 - skew * 0.5 - Math.min(bandW * 0.22, bandH * 0.80));
+      var headCx = charAnchorX + charSlide;
+      var headCy = bandCy - bandH * 0.05;
+
+      if (charVisAlpha > 0) {
+        ctx.save();
+        ctx.globalAlpha = alpha * charVisAlpha;
+        // Union clip: parallelogram band (CW) + upper breakout box over character head (CW)
+        // Extended upward so tall crests/conch helmets don't clip flat while bottom cuts cleanly at bandBot
+        ctx.beginPath();
+        traceBandParallelogram(ctx, drawX0, drawX1, bandTop, bandBot, skew, dir);
+        var boxW = bandH * 2.0;
+        var boxH = bandH * 0.90;
+        ctx.rect(headCx - boxW * 0.5, bandTop - boxH, boxW, boxH + 4);
+        ctx.clip();
+
+        ctx.translate(headCx, headCy);
+        ctx.scale(charScale, charScale);
+        ctx.translate(-headCx, -headCy);
+        drawChibiCloseup(ctx, item.charId, headCx, headCy, u, facing, timeSec, reduced);
+        ctx.restore();
+      }
+
+      // 5. Chain Label & Special Move Name (skewed with band, auto-fit to open width)
+      var textStartDelay = reduced ? 0 : 0.16;
+      if (item.textAge >= textStartDelay) {
+        var tp = reduced ? 1 : Math.min(1, (item.textAge - textStartDelay) / 0.20);
+        var tEase = easeOutCubic(tp);
+        var tScale = reduced ? 1 : (0.9 + 0.1 * easeOutBack(tp));
+
+        var charEdgeOffset = Math.min(bandW * 0.22, bandH * 0.80) + bandH * 0.62;
+        var tPadEnd = skew + 14;
+        var tLeft;
+        var tRight;
+        if (dir > 0) {
+          tLeft = drawX0 + skew * 0.5 + charEdgeOffset + 8;
+          tRight = drawX1 - tPadEnd;
+        } else {
+          tLeft = drawX0 + tPadEnd;
+          tRight = drawX1 - skew * 0.5 - charEdgeOffset - 8;
+        }
+        var maxTextW = Math.max(48, tRight - tLeft);
+        var tAnchorX = dir > 0 ? tLeft : tRight;
+        var skewTan = dir > 0 ? -Math.tan(12 * Math.PI / 180) : Math.tan(12 * Math.PI / 180);
+
+        ctx.save();
+        ctx.globalAlpha = alpha * tEase;
+        ctx.translate(tAnchorX, bandCy);
+        ctx.transform(1, 0, skewTan, 1, 0, 0);
+        ctx.scale(tScale, tScale);
+        ctx.textAlign = dir > 0 ? 'left' : 'right';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+
+        // Chain count label ("2連鎖!!" / "3連鎖!!")
+        var chainFontPx = Math.max(11, Math.round(bandH * 0.22));
+        var chainText = item.level + '連鎖!!';
+        ctx.font = '900 ' + chainFontPx + 'px "Hiragino Sans", "Noto Sans JP", sans-serif';
+        var chainW = ctx.measureText(chainText).width;
+        var chainFit = chainW > maxTextW ? (maxTextW / chainW) : 1;
+        ctx.save();
+        ctx.translate(0, -bandH * 0.20);
+        ctx.scale(chainFit, chainFit);
+        ctx.strokeStyle = 'rgba(8, 16, 24, 0.94)';
+        ctx.lineWidth = Math.max(3, chainFontPx * 0.24);
+        ctx.strokeText(chainText, 0, 0);
+        ctx.fillStyle = item.level >= 4 ? borderColor : '#FFE37A';
+        ctx.fillText(chainText, 0, 0);
+        ctx.restore();
+
+        // Special move name
+        var moveFontPx = Math.max(13, Math.round(bandH * 0.27));
+        ctx.font = '900 ' + moveFontPx + 'px "Hiragino Sans", "Noto Sans JP", sans-serif';
+        var moveW = ctx.measureText(moveName).width;
+        var moveFit = moveW > maxTextW ? (maxTextW / moveW) : 1;
+        ctx.save();
+        ctx.translate(0, bandH * 0.14);
+        ctx.scale(moveFit, moveFit);
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = Math.max(5.5, moveFontPx * 0.34);
+        ctx.strokeText(moveName, 0, 0);
+        ctx.strokeStyle = '#0A1620';
+        ctx.lineWidth = Math.max(3, moveFontPx * 0.19);
+        ctx.strokeText(moveName, 0, 0);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText(moveName, 0, 0);
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // 6. White flash on Lv3+ entrance (0..90ms) or upgrade transition
+      var flashAlpha = 0;
+      if (item.level >= 3 && item.age < 0.09) {
+        flashAlpha = Math.max(flashAlpha, 0.85 * (1 - item.age / 0.09));
+      }
+      if (item.upgradeFlash < 0.09) {
+        flashAlpha = Math.max(flashAlpha, 0.85 * (1 - item.upgradeFlash / 0.09));
+      }
+      if (flashAlpha > 0.01) {
+        ctx.save();
+        ctx.beginPath();
+        traceBandParallelogram(ctx, drawX0, drawX1, bandTop, bandBot, skew, dir);
+        ctx.fillStyle = 'rgba(255, 255, 255, ' + flashAlpha.toFixed(3) + ')';
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 7. Lv3+: 12 deterministic golden stars bursting radially from character head
+      var starAge = Math.min(item.age, item.upgradeFlash);
+      if (item.level >= 3 && !reduced && starAge < 0.85) {
+        var spProg = starAge / 0.85;
+        var spEase = easeOutCubic(spProg);
+        var spAlpha = Math.max(0, 1 - spProg * spProg) * alpha;
+        ctx.save();
+        ctx.globalAlpha = spAlpha;
+        for (var si = 0; si < 12; si++) {
+          var ang = (si / 12) * Math.PI * 2 + 0.18;
+          var dist = bandH * (0.28 + (si % 3) * 0.14 + spEase * 0.92);
+          var sx = charAnchorX + Math.cos(ang) * dist;
+          var sy = headCy + Math.sin(ang) * dist * 0.68;
+          var sr = (si % 2 === 0 ? 7.5 : 5.0) * (1 - spProg * 0.45);
+          drawStar(ctx, sx, sy, sr, si % 3 === 0 ? '#FFFFFF' : '#FFE37A');
+        }
+        ctx.restore();
+      }
+
+      ctx.restore();
+    }
+
+    st.wasActive = stillActive;
+    ctx.restore();
+  }
+
   function drawGlassSwatch(canvas, typeIdx) {
     if (!canvas) return;
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -3894,6 +5210,9 @@
     drawEndingStage: drawEndingStage,
     drawLobbyStage: drawLobbyStage,
     drawCharacterBust: drawCharacterBust,
-    drawGlassSwatch: drawGlassSwatch
+    drawGlassSwatch: drawGlassSwatch,
+    triggerCutIn: triggerCutIn,
+    drawCutIns: drawCutIns,
+    clearCutIns: clearCutIns
   };
 })(window);

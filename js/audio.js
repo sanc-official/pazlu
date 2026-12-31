@@ -1224,6 +1224,14 @@
       });
     }
 
+    // Crisp stone-shell crack shimmer right when an adjacent clear starts thawing a garbage bar
+    function playGarbageThawStart() {
+      if (!canPlaySe()) return;
+      playNoiseBurst(0.065, 1600, 3900, 0.16, 0, { filterType: 'bandpass', q: 1.7 });
+      playTone(440, 740, 0.085, 'triangle', 0.20, 0, { reverb: 0.30, pan: -0.15 });
+      playTone(880, 1240, 0.095, 'sine', 0.13, 0.025, { reverb: 0.38, pan: 0.15 });
+    }
+
     // Crisp cascading shell-cracking sound as a garbage bar thaws cell-by-cell
     function playGarbageThawPop(index) {
       if (!canPlaySe()) return;
@@ -1272,6 +1280,26 @@
     function playStopExtend() {
       playTone(988, 1318, 0.09, 'sine', 0.17, 0, { reverb: 0.32, pan: 0.12 });
       playTone(1568, 1760, 0.11, 'triangle', 0.13, 0.035, { reverb: 0.42, pan: -0.12 });
+    }
+
+    function playSpecialCutIn(level, isPlayer) {
+      if (!canPlaySe()) return;
+      var v = isPlayer ? 1 : 0.6;
+      playNoiseBurst(0.22, 600, 4200, 0.20 * v, 0, { filterType: 'bandpass', q: 1.2 });
+      if (level >= 3) {
+        playTone(90, 40, 0.30, 'sine', 0.32 * v, 0, { reverb: 0.25 });
+      }
+      var chord = [72, 76, 79];
+      if (level >= 3) chord.push(84);
+      if (level >= 4) chord.push(88);
+      for (var i = 0; i < chord.length; i++) {
+        var f = midiToFreq(chord[i]);
+        playTone(f, f * 1.01, 0.28, 'triangle', 0.20 * v, 0.06 + i * 0.025, {
+          reverb: 0.5,
+          delaySend: 0.3,
+          pan: (i - 1.5) * 0.2
+        });
+      }
     }
 
     function playCountdown(isGo) {
@@ -1344,12 +1372,14 @@
       playPop: playPop,
       playSeaweedUnwrap: playSeaweedUnwrap,
       playGarbageLand: playGarbageLand,
+      playGarbageThawStart: playGarbageThawStart,
       playGarbageThawPop: playGarbageThawPop,
       playTideFlip: playTideFlip,
       playDamage: playDamage,
       playSwell: playSwell,
       playOffset: playOffset,
       playStopExtend: playStopExtend,
+      playSpecialCutIn: playSpecialCutIn,
       playCountdown: playCountdown,
       playWin: playWin,
       playLose: playLose

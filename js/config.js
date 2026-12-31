@@ -39,6 +39,7 @@
       tagline: '浜辺の工房で石を磨く元気なパンダ',
       accent: '#E85D4A',
       garbagePalette: { base: '#EC5E84', light: '#FFA3BC', dark: '#9C244A', dot: '#C93861', mark: '#FFE566' },
+      specialMoves: { lv2: '翡翠パンダ掌！', lv3: 'しおだま大旋風！！' },
       role: 'protagonist'
     },
     {
@@ -50,6 +51,7 @@
       tagline: 'のんびり浜辺を歩く工房仲間',
       accent: '#6AC8B9',
       garbagePalette: { base: '#8ED442', light: '#CEFA93', dark: '#4B8217', dot: '#6BB226', mark: '#FFF06B' },
+      specialMoves: { lv2: 'ぷるぷるバブル♪', lv3: 'さんごバブル・ハリケーン！！' },
       role: 'opponent'
     },
     {
@@ -61,6 +63,7 @@
       tagline: '巻貝の兜が自慢の熱血ヤドカリ鍛冶',
       accent: '#E66E45',
       garbagePalette: { base: '#F07E3E', light: '#FFC196', dark: '#9C3E14', dot: '#CF5B21', mark: '#FFF07A' },
+      specialMoves: { lv2: '鍛冶ハンマー一撃！', lv3: '灼熱・巻貝大鉄槌！！' },
       role: 'opponent'
     },
     {
@@ -72,6 +75,7 @@
       tagline: '潮目を読む落ち着いた番人',
       accent: '#2B74D8',
       garbagePalette: { base: '#4492E8', light: '#9ACEFF', dark: '#1A4E8F', dot: '#2872C7', mark: '#FFE970' },
+      specialMoves: { lv2: '灯台フラッシュ！', lv3: '大灯台・千里光線！！' },
       role: 'opponent'
     },
     {
@@ -83,6 +87,7 @@
       tagline: '光る傘で潮のリズムを奏でる歌姫',
       accent: '#A96CE6',
       garbagePalette: { base: '#DF64C8', light: '#FFB5F0', dark: '#872478', dot: '#BA3EA3', mark: '#FFED75' },
+      specialMoves: { lv2: 'オーロラ・メロディ♪', lv3: '月夜のクラゲ大合唱！！' },
       role: 'opponent'
     },
     {
@@ -94,6 +99,7 @@
       tagline: '大波と連鎖を操る凄腕',
       accent: '#4F89A6',
       garbagePalette: { base: '#46B6CC', light: '#9DF0FC', dark: '#1B6175', dot: '#2B93AA', mark: '#FFE96E' },
+      specialMoves: { lv2: '嵐翼スラッシュ！', lv3: '大嵐・雷鳴の羽ばたき！！' },
       role: 'opponent'
     }
   ];
@@ -380,8 +386,10 @@
     ATTACK_PER_SWELL: 4,
     MAX_SWELL_ROWS: 3,
     GARBAGE_HALF_WIDTH: 4,                  // 奇数攻撃値（4個消し等）の1行バー幅
-    GARBAGE_THAW_FLASH_TICKS: 14,           // 解凍開始フラッシュ
-    GARBAGE_THAW_STEP_TICKS: 4,             // 左から右へ1マスずつパカッと開く間隔
+    GARBAGE_THAW_FLASH_TICKS: 42,           // 解凍開始フラッシュ＆ひび割れタメ（0.70秒）
+    GARBAGE_THAW_STEP_TICKS: 10,            // 左から右へ1マスずつパカッと開く間隔（約0.17秒/マス）
+    GARBAGE_THAW_SETTLE_TICKS: 26,          // 全マス開いた後に色を見せて留まる猶予（約0.43秒）
+    GARBAGE_THAW_ROW_STAGGER_TICKS: 24,     // 多段同時接触時に下段から順解凍する時間差（0.40秒/段）
     GARBAGE_MAX_PENDING: 6,                 // 待機キューの最大バー本数
 
     // Simultaneous clear attack table

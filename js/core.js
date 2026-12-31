@@ -274,6 +274,9 @@
       expressionTimer: 0,
       expressionState: 'normal', // 'normal' | 'attack' | 'pinch' | 'win' | 'lose'
       attackAnimTimer: 0,
+      attackStrength: 0,
+      counterAnimTimer: 0,
+      cheerAnimTimer: 0,
       damageTimer: 0,
       damageStrength: 0,
       lastEvents: []
@@ -343,6 +346,9 @@
       expressionTimer: 0,
       expressionState: 'normal',
       attackAnimTimer: 0,
+      attackStrength: 0,
+      counterAnimTimer: 0,
+      cheerAnimTimer: 0,
       damageTimer: 0,
       damageStrength: 0,
       lastEvents: [],
@@ -461,6 +467,7 @@
     board.tideGauge = 0;
     board.tideTimer = CONFIG.TIDE_DURATION_TICKS;
     board.tideWaveTimer = CONFIG.TIDE_WAVE_TICKS;
+    board.cheerAnimTimer = Math.max(board.cheerAnimTimer || 0, 32);
     board.gravity = -1;
     markGravityFlipMovers(board, -1);
     board.lastEvents.push({ type: 'tideFlipStart' });
@@ -705,8 +712,10 @@
             }
           }
 
-          // Start Panel-de-Pon style full-bar thaw for every touched garbage bar
-          var flashTicks = CONFIG.GARBAGE_THAW_FLASH_TICKS || 14;
+          // Start Panel-de-Pon style full-bar thaw for every touched garbage bar (staggered bottom-to-top)
+          var flashTicks = CONFIG.GARBAGE_THAW_FLASH_TICKS || 42;
+          var rowStagger = CONFIG.GARBAGE_THAW_ROW_STAGGER_TICKS || 24;
+          var barEntries = [];
           for (var tb = 0; tb < triggeredBarList.length; tb++) {
             var gid = triggeredBarList[tb];
             var barCells = [];
@@ -714,32 +723,52 @@
               for (var gc = 0; gc < CONFIG.COLS; gc++) {
                 var bcCell = board.grid[gr][gc];
                 if (bcCell && bcCell.garbageId === gid) {
-                  bcCell.state = 'thawing';
-                  bcCell.timer = flashTicks;
-                  bcCell.thawOpened = false;
-                  bcCell.chainFlag = false;
                   barCells.push({ r: gr, c: gc });
                 }
               }
             }
             if (barCells.length > 0) {
-              board.thawGroups.push({
-                garbageId: gid,
+              barEntries.push({
+                gid: gid,
                 cells: barCells,
-                phase: 'flashing',
-                timer: flashTicks,
-                openedCount: 0
-              });
-              unwrapped += barCells.length;
-              board.lastEvents.push({
-                type: 'garbageThawStart',
-                garbageId: gid,
-                count: barCells.length,
-                r: barCells[0].r,
-                cStart: barCells[0].c,
-                cEnd: barCells[barCells.length - 1].c
+                row: barCells[0].r
               });
             }
+          }
+          barEntries.sort(function (a, b) {
+            return board.gravity === -1 ? (a.row - b.row) : (b.row - a.row);
+          });
+          for (var bi = 0; bi < barEntries.length; bi++) {
+            var entry = barEntries[bi];
+            var entryFlash = flashTicks + bi * rowStagger;
+            for (var ci = 0; ci < entry.cells.length; ci++) {
+              var posCell = board.grid[entry.cells[ci].r][entry.cells[ci].c];
+              if (posCell) {
+                posCell.state = 'thawing';
+                posCell.timer = entryFlash;
+                posCell.thawOpened = false;
+                posCell.chainFlag = false;
+              }
+            }
+            board.thawGroups.push({
+              garbageId: entry.gid,
+              cells: entry.cells,
+              phase: 'flashing',
+              timer: entryFlash,
+              maxFlash: entryFlash,
+              openedCount: 0,
+              justStarted: true
+            });
+            unwrapped += entry.cells.length;
+            board.cheerAnimTimer = Math.max(board.cheerAnimTimer || 0, 28);
+            board.lastEvents.push({
+              type: 'garbageThawStart',
+              garbageId: entry.gid,
+              count: entry.cells.length,
+              r: entry.row,
+              cStart: entry.cells[0].c,
+              cEnd: entry.cells[entry.cells.length - 1].c
+            });
           }
 
           if (unwrapped > 0) {
@@ -753,12 +782,38 @@
     board.matchGroups = remaining;
   }
 
+  function completeThawGroup(board, tg) {
+    for (var d = 0; d < tg.cells.length; d++) {
+      var p = tg.cells[d];
+      var fc = board.grid[p.r][p.c];
+      if (fc && fc.garbageId === tg.garbageId) {
+        fc.garbageId = 0;
+        fc.seaweed = false;
+        fc.thawOpened = false;
+        fc.state = 'idle';
+        fc.timer = 0;
+        fc.chainFlag = true;
+      }
+    }
+    board.lastEvents.push({
+      type: 'garbageThawComplete',
+      garbageId: tg.garbageId,
+      count: tg.cells.length
+    });
+  }
+
   function stepThawGroups(board) {
     if (!board.thawGroups || board.thawGroups.length === 0) return;
-    var stepTicks = CONFIG.GARBAGE_THAW_STEP_TICKS || 4;
+    var stepTicks = CONFIG.GARBAGE_THAW_STEP_TICKS || 10;
+    var settleTicks = CONFIG.GARBAGE_THAW_SETTLE_TICKS !== undefined ? CONFIG.GARBAGE_THAW_SETTLE_TICKS : 26;
     var remaining = [];
     for (var i = 0; i < board.thawGroups.length; i++) {
       var tg = board.thawGroups[i];
+      if (tg.justStarted) {
+        tg.justStarted = false;
+        remaining.push(tg);
+        continue;
+      }
       if (tg.phase === 'flashing') {
         tg.timer--;
         for (var a = 0; a < tg.cells.length; a++) {
@@ -771,7 +826,7 @@
           tg.openedCount = 0;
         }
         remaining.push(tg);
-      } else {
+      } else if (tg.phase === 'opening') {
         tg.timer++;
         while (tg.openedCount < tg.cells.length &&
                tg.timer >= (tg.openedCount + 1) * stepTicks) {
@@ -791,23 +846,28 @@
           tg.openedCount++;
         }
         if (tg.openedCount >= tg.cells.length) {
-          for (var d = 0; d < tg.cells.length; d++) {
-            var p = tg.cells[d];
-            var fc = board.grid[p.r][p.c];
-            if (fc && fc.garbageId === tg.garbageId) {
-              fc.garbageId = 0;
-              fc.seaweed = false;
-              fc.thawOpened = false;
-              fc.state = 'idle';
-              fc.timer = 0;
-              fc.chainFlag = true;
+          if (settleTicks > 0) {
+            tg.phase = 'settling';
+            tg.timer = settleTicks;
+            for (var s = 0; s < tg.cells.length; s++) {
+              var sc = board.grid[tg.cells[s].r][tg.cells[s].c];
+              if (sc) sc.timer = settleTicks;
             }
+            remaining.push(tg);
+          } else {
+            completeThawGroup(board, tg);
           }
-          board.lastEvents.push({
-            type: 'garbageThawComplete',
-            garbageId: tg.garbageId,
-            count: tg.cells.length
-          });
+        } else {
+          remaining.push(tg);
+        }
+      } else {
+        tg.timer--;
+        for (var h = 0; h < tg.cells.length; h++) {
+          var hc = board.grid[tg.cells[h].r][tg.cells[h].c];
+          if (hc) hc.timer = tg.timer;
+        }
+        if (tg.timer <= 0) {
+          completeThawGroup(board, tg);
         } else {
           remaining.push(tg);
         }
@@ -1070,9 +1130,11 @@
       board.lastClearAttack = emittedAttack;
       if (emittedAttack > 0) {
         board.totalAttackSent += emittedAttack;
+        var atkStr = (emittedAttack >= 4 || board.chainCount >= 3) ? 3 : (emittedAttack >= 2 ? 2 : 1);
         board.expressionState = 'attack';
-        board.expressionTimer = 45;
-        board.attackAnimTimer = 34;
+        board.expressionTimer = atkStr >= 3 ? 56 : 46;
+        board.attackAnimTimer = atkStr >= 3 ? 52 : (atkStr === 2 ? 46 : 40);
+        board.attackStrength = Math.max(board.attackStrength || 0, atkStr);
 
         // Extend STOP timer on offensive clears (4+ simultaneous or 2+ chain)
         if (!board.isSimulation) {
@@ -1089,6 +1151,8 @@
             });
           }
         }
+      } else {
+        board.cheerAnimTimer = Math.max(board.cheerAnimTimer || 0, 24);
       }
 
       var groupId = board.nextMatchGroupId++;
@@ -1271,7 +1335,7 @@
       board.lastEvents.push({ type: 'seaweedAdded', count: spawnedNow, bars: barWidths.length });
     }
     if (spawnedNow > 0 || swellImpact > 0 || barWidths.length > 0) {
-      board.damageTimer = 44;
+      board.damageTimer = 48;
       board.damageStrength = Math.min(3, Math.max(1, Math.ceil(attackValue / 2)));
       board.lastEvents.push({ type: 'damage', value: attackValue, seaweed: spawnedNow, bars: barWidths.length, swell: 0 });
     }
@@ -1314,6 +1378,15 @@
     }
     if (board.attackAnimTimer > 0) {
       board.attackAnimTimer--;
+      if (board.attackAnimTimer === 0) {
+        board.attackStrength = 0;
+      }
+    }
+    if (board.counterAnimTimer > 0) {
+      board.counterAnimTimer--;
+    }
+    if (board.cheerAnimTimer > 0) {
+      board.cheerAnimTimer--;
     }
     if (board.damageTimer > 0) {
       board.damageTimer--;
@@ -1467,6 +1540,7 @@
       b0.incomingAttack -= cancel0;
       atk0 -= cancel0;
       if (b0.incomingAttack === 0) b0.incomingTimer = 0;
+      b0.counterAnimTimer = Math.max(b0.counterAnimTimer || 0, 28);
       b0.lastEvents.push({ type: 'offset', value: cancel0 });
     }
     if (atk1 > 0 && b1.incomingAttack > 0) {
@@ -1474,6 +1548,7 @@
       b1.incomingAttack -= cancel1;
       atk1 -= cancel1;
       if (b1.incomingAttack === 0) b1.incomingTimer = 0;
+      b1.counterAnimTimer = Math.max(b1.counterAnimTimer || 0, 28);
       b1.lastEvents.push({ type: 'offset', value: cancel1 });
     }
 
@@ -1482,6 +1557,8 @@
       var mutual = Math.min(atk0, atk1);
       atk0 -= mutual;
       atk1 -= mutual;
+      b0.counterAnimTimer = Math.max(b0.counterAnimTimer || 0, 28);
+      b1.counterAnimTimer = Math.max(b1.counterAnimTimer || 0, 28);
       b0.lastEvents.push({ type: 'offset', value: mutual });
       b1.lastEvents.push({ type: 'offset', value: mutual });
     }
@@ -1703,7 +1780,11 @@
       dt: board.dangerTimer,
       sh: board.swellShakeTimer,
       at: board.attackAnimTimer,
+      as: board.attackStrength || 0,
+      ct: board.counterAnimTimer || 0,
+      cr: board.cheerAnimTimer || 0,
       dm: board.damageTimer,
+      ds: board.damageStrength || 0,
       ia: board.incomingAttack,
       it: board.incomingTimer,
       ch: board.chainCount,
@@ -1764,7 +1845,11 @@
     board.dangerTimer = snap.dt || 0;
     board.swellShakeTimer = snap.sh || 0;
     board.attackAnimTimer = snap.at || 0;
+    board.attackStrength = snap.as || (board.attackAnimTimer > 0 ? 1 : 0);
+    board.counterAnimTimer = snap.ct || 0;
+    board.cheerAnimTimer = snap.cr || 0;
     board.damageTimer = snap.dm || 0;
+    board.damageStrength = snap.ds || (board.damageTimer > 0 ? 1 : 0);
     board.incomingAttack = snap.ia || 0;
     board.incomingTimer = snap.it || 0;
     board.chainCount = snap.ch || 0;

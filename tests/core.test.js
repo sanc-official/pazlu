@@ -540,6 +540,13 @@ test('新機能: 押上げスピード(遅・中・早)・着地イベント・�
     assert.ok(CONFIG.CPU_LEVELS[st.difficulty], `ステージ${st.stage}のCPU定義が存在する`);
     assert.ok(st.introLines.length >= 2 && st.winLines.length >= 2, `ステージ${st.stage}に会話がある`);
   }
+  for (const ch of CONFIG.CHARACTERS) {
+    assert.ok(ch.specialMoves, `${ch.id}にspecialMovesが定義されている`);
+    assert.equal(typeof ch.specialMoves.lv2, 'string');
+    assert.ok(ch.specialMoves.lv2.trim().length > 0, `${ch.id}のspecialMoves.lv2が空でない`);
+    assert.equal(typeof ch.specialMoves.lv3, 'string');
+    assert.ok(ch.specialMoves.lv3.trim().length > 0, `${ch.id}のspecialMoves.lv3が空でない`);
+  }
 
   // 5. お邪魔バー（パネルでポン式1行バー）が上から落ちてきても、元のブロックの位置・種類・並び・海藻状態が一切変わらない
   {
@@ -625,14 +632,26 @@ test('新機能: パネルでポン式1行お邪魔バーが剛体で着地し�
     }
 
     let thawStarted = false;
+    let thawStartTick = -1;
+    let lastPopTick = -1;
+    let thawCompleteTick = -1;
     let thawPopCount = 0;
     let thawCompleted = false;
-    for (let t = 0; t < 200; t++) {
+    for (let t = 0; t < 360; t++) {
       Core.stepBoard(b, { disableRise: true });
       for (const ev of b.lastEvents) {
-        if (ev.type === 'garbageThawStart' && ev.garbageId === gidLower) thawStarted = true;
-        if (ev.type === 'garbageThawPop') thawPopCount++;
-        if (ev.type === 'garbageThawComplete' && ev.garbageId === gidLower) thawCompleted = true;
+        if (ev.type === 'garbageThawStart' && ev.garbageId === gidLower) {
+          thawStarted = true;
+          thawStartTick = t;
+        }
+        if (ev.type === 'garbageThawPop') {
+          thawPopCount++;
+          lastPopTick = t;
+        }
+        if (ev.type === 'garbageThawComplete' && ev.garbageId === gidLower) {
+          thawCompleted = true;
+          thawCompleteTick = t;
+        }
       }
       if (t > 10 && Core.isBoardQuiet(b)) break;
     }
@@ -640,6 +659,14 @@ test('新機能: パネルでポン式1行お邪魔バーが剛体で着地し�
     assert.equal(thawStarted, true, '隣接消去で下の1行バーが解凍開始した');
     assert.equal(thawPopCount, 7, '幅7のバーが左から右へ7マスすべてパカッと開いた');
     assert.equal(thawCompleted, true, '下の1行バーの解凍が完了した');
+    const thawTicks = thawCompleteTick - thawStartTick;
+    assert.equal(
+      thawTicks,
+      CONFIG.GARBAGE_THAW_FLASH_TICKS + 7 * CONFIG.GARBAGE_THAW_STEP_TICKS + CONFIG.GARBAGE_THAW_SETTLE_TICKS,
+      `幅7バーの解凍がパネポン式のゆっくり秒数(138刻み=2.30秒)で行われる (実測=${thawTicks})`
+    );
+    assert.ok(thawTicks >= 120, '解凍完了まで2秒以上かかる');
+    assert.equal(thawCompleteTick - lastPopTick, CONFIG.GARBAGE_THAW_SETTLE_TICKS, '全マス開いた後も少しその場に留まるホールド猶予がある');
 
     // 下のバー(gidLower)は通常ブロック化（garbageId=0, seaweed=false）し、上のバー(gidUpper)は1本のバーのまま残っている
     let remainingUpperCells = 0;
@@ -804,4 +831,65 @@ test('新機能: 攻撃消し(4個/6個/連鎖)でSTOP秒数が伸び、天井�
     for (let t = 0; t < 30; t++) Core.stepBoard(b, {});
     assert.equal(b.riseProgress, beforeRise, 'STOP中は自動せり上がりが停止する');
   }
+});
+
+// =====================================================================
+// 新機能検証: 多段お邪魔バー同時接触時の下段→上段時間差解凍 & 対戦キャラ演出ステート同期
+// =====================================================================
+test('新機能: 縦消しで複数段のお邪魔バーに同時接触すると下段から時間差で解凍し、対戦演出ステートも同期する', () => {
+  // 1. 列0で縦3個消し(rows 9..11)し、その右隣(cols 1..4)に積まれた2段の幅4お邪魔バー(row 10, row 11)へ同時接触
+  const b = Core.createBoard({ seed: 501, empty: true });
+  b.grid[9][0] = Core.createCell(0);
+  b.grid[10][0] = Core.createCell(0);
+  b.grid[11][0] = Core.createCell(0);
+
+  const gidTop = b.nextGarbageId++;
+  const gidBottom = b.nextGarbageId++;
+  for (let c = 1; c <= 4; c++) {
+    b.grid[10][c] = Core.createCell(c % 5, { seaweed: true, garbageId: gidTop });
+    b.grid[11][c] = Core.createCell((c + 1) % 5, { seaweed: true, garbageId: gidBottom });
+  }
+
+  let completeBottomTick = -1;
+  let completeTopTick = -1;
+  for (let t = 0; t < 420; t++) {
+    Core.stepBoard(b, { disableRise: true });
+    for (const ev of b.lastEvents) {
+      if (ev.type === 'garbageThawComplete' && ev.garbageId === gidBottom) completeBottomTick = t;
+      if (ev.type === 'garbageThawComplete' && ev.garbageId === gidTop) completeTopTick = t;
+    }
+    if (t > 10 && Core.isBoardQuiet(b)) break;
+  }
+
+  assert.ok(completeBottomTick > 0 && completeTopTick > 0, '上下2段とも解凍完了する');
+  assert.equal(
+    completeTopTick - completeBottomTick,
+    CONFIG.GARBAGE_THAW_ROW_STAGGER_TICKS,
+    '下段バーが先に解凍完了し、時間差(24刻み)で上段バーが解凍完了する'
+  );
+
+  // 2. キャラ対戦演出タイマー（攻撃強度・相殺カウンター・コンボガッツポーズ）と同期復元
+  const bA = Core.createBoard({ seed: 502, empty: true });
+  const bB = Core.createBoard({ seed: 503, empty: true });
+  // 3個単発消し -> cheerAnimTimer が立つ
+  for (let c = 0; c < 3; c++) bA.grid[11][c] = Core.createCell(1);
+  Core.stepBoard(bA, { disableRise: true });
+  assert.ok(bA.cheerAnimTimer > 0, '3個消しでもキャラのコンボ演出タイマーが作動する');
+
+  // 6個同時消し(atk=3 -> attackStrength=2) & 相殺 -> counterAnimTimer が立つ
+  const bAtk = Core.createBoard({ seed: 504, empty: true });
+  for (let c = 0; c < 6; c++) bAtk.grid[11][c] = Core.createCell(2);
+  bAtk.incomingAttack = 2;
+  bAtk.incomingTimer = 80;
+  const emitted = Core.stepBoard(bAtk, { disableRise: true });
+  assert.equal(emitted, 3);
+  assert.equal(bAtk.attackStrength, 2, '6個同時消しで強攻撃モーション(strength=2)になる');
+  Core.resolveAttackExchange(bAtk, emitted, bB, 0);
+  assert.ok(bAtk.counterAnimTimer > 0, '相殺発生時にカウンター演出タイマーが作動する');
+
+  const snap = Core.exportSyncSnapshot(bAtk);
+  const restored = Core.createBoard({ seed: 999, empty: true });
+  Core.applySyncSnapshot(restored, snap);
+  assert.equal(restored.attackStrength, 2, 'オンライン同期でattackStrengthが復元される');
+  assert.equal(restored.counterAnimTimer, bAtk.counterAnimTimer, 'オンライン同期でcounterAnimTimerが復元される');
 });
